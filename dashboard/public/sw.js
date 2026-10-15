@@ -6,18 +6,23 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data ? event.data.text() : "" }; }
-  event.waitUntil(
-    self.registration.showNotification(data.title || "Snap Loans", {
+  event.waitUntil((async () => {
+    // If the dashboard is open and visible, it already plays the ka-ching — keep the OS notification
+    // quiet so the two sounds don't stack. With the dashboard closed, the OS sound plays as usual.
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const visible = windows.some((w) => w.visibilityState === "visible");
+    await self.registration.showNotification(data.title || "Snap Loans", {
       body: data.body || "",
       tag: data.tag || undefined,          // one notification per lead, even if it arrives twice
-      renotify: !!data.tag,
+      renotify: !!data.tag && !visible,
+      silent: visible,
       icon: "/icon-192.png",
       badge: "/icon-192.png",
       lang: "he",
       dir: "rtl",
       data: { url: data.url || "/" },
-    }),
-  );
+    });
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {

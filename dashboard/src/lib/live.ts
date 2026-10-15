@@ -21,12 +21,54 @@ export function subscribeLive(h: {
 }
 
 // ---------- sound + system notifications ----------
+// Accepted lead: a "ka-ching" (public/kaching.mp3, synthesised for this project — no third-party sample).
+// Rejected lead: one soft low note, so a $0 lead never sounds like money.
 let audio: AudioContext | null = null;
+let kaching: AudioBuffer | null = null;
+let loading: Promise<void> | null = null;
+
+function ctx(): AudioContext {
+  const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  audio ??= new AC();
+  return audio;
+}
+
+export function loadKaching(): Promise<void> {
+  loading ??= fetch("/kaching.mp3")
+    .then((r) => r.arrayBuffer())
+    .then((b) => new Promise<AudioBuffer>((ok, bad) => ctx().decodeAudioData(b, ok, bad)))   // callback form: older Safari
+    .then((buf) => { kaching = buf; })
+    .catch(() => { loading = null; });
+  return loading;
+}
+
+// Safari (iPhone home-screen app included) keeps audio muted until a user gesture. Call this from the
+// first tap/click: it resumes the context and plays one silent sample, which unlocks later playback.
+export function unlockAudio() {
+  try {
+    const c = ctx();
+    if (c.state === "suspended") void c.resume();
+    const s = c.createBufferSource();
+    s.buffer = c.createBuffer(1, 1, 22050);
+    s.connect(c.destination);
+    s.start(0);
+    void loadKaching();
+  } catch { /* no audio support: the toast still shows */ }
+}
+
 export function chime(accepted: boolean) {
   try {
-    audio ??= new AudioContext();
+    const c = ctx();
+    if (accepted && kaching) {
+      const s = c.createBufferSource(), g = c.createGain();
+      s.buffer = kaching; g.gain.value = 0.9;
+      s.connect(g).connect(c.destination);
+      s.start();
+      return;
+    }
+    if (accepted) void loadKaching();   // not loaded yet: fall back to the two-note chime this once
+    audio ??= c;
     const t = audio.currentTime;
-    // Accepted: two rising notes. Rejected: one low note.
     (accepted ? [660, 990] : [330]).forEach((f, i) => {
       const o = audio!.createOscillator(), g = audio!.createGain();
       o.type = "sine"; o.frequency.value = f;

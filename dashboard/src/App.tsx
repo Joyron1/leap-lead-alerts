@@ -3,7 +3,7 @@ import type { Session } from "@supabase/supabase-js";
 import { configError, supabase } from "./lib/supabase";
 import { buildDaily, leadsCoverageFrom, normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./lib/data";
 import { fetchLeads, fetchStats, fetchWithdrawals } from "./lib/api";
-import { chime, notificationsSupported, subscribeLive, systemNotify, type LiveStatus } from "./lib/live";
+import { chime, loadKaching, notificationsSupported, subscribeLive, systemNotify, unlockAudio, type LiveStatus } from "./lib/live";
 import { disablePush, enablePush, pushState, pushSupported, refreshPush, sendTestPush, type PushState } from "./lib/push";
 import { fireMarks, money } from "./lib/format";
 import { longDay, RANGES, relativeHe, resolveRange, todayPT, type RangeKey } from "./lib/time";
@@ -120,6 +120,15 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
       document.title = `(${unseen.current}) ${BASE_TITLE}`;
     }
   }, [dismiss]);
+
+  // Preload the ka-ching, and unlock audio on the first tap/click (required by Safari/iOS).
+  useEffect(() => {
+    void loadKaching();
+    const unlock = () => unlockAudio();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => { window.removeEventListener("pointerdown", unlock); window.removeEventListener("keydown", unlock); };
+  }, []);
 
   useEffect(() => {
     const onVis = () => { if (!document.hidden) { unseen.current = 0; document.title = BASE_TITLE; } };

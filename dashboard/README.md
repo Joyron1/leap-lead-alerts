@@ -70,6 +70,15 @@ from a database trigger. While push is on for a device, the page does not raise 
 notification (no duplicates). "בדיקת התראה" sends a real test push through the server. iPhone: only
 after "Add to Home Screen" (iOS 16.4+).
 
+Sound: an accepted lead plays `public/kaching.mp3` (synthesised for this project, no third-party
+sample); a rejected lead plays one soft low note. Safari/iOS keeps audio muted until the first tap,
+so the app unlocks audio on the first pointer/key event. When the dashboard is open and visible, the
+service worker shows the push notification silently so the two sounds don't stack.
+**Limitation:** the sound of a push notification that arrives while the app is closed is chosen by the
+OS (iOS: the default alert sound) — a web app cannot set a custom notification sound. For a ka-ching
+on the iPhone with the app closed, set `kaching.mp3` as the custom notification sound of the Telegram
+bot chat (Telegram supports per-chat custom sounds).
+
 ## Visual check without signing in
 
 `npm run dev`, then open <http://localhost:5180/preview.html>: the analysis and overview pages
