@@ -8,6 +8,7 @@ import { resolveRange, todayPT, addDays, RANGES, type RangeKey } from "./lib/tim
 import { Analytics } from "./pages/Analytics";
 import { Overview } from "./pages/Overview";
 import { Cash } from "./pages/Cash";
+import { LeapClock } from "./components/LeapClock";
 import type { Withdrawal } from "./lib/data";
 
 // Synthetic withdrawals for the cash box preview (not the real figures).
@@ -65,6 +66,7 @@ function Preview() {
   }
   return (
     <div className="app">
+      <header className="topbar"><div className="brand">Snap Loans</div><span className="spacer" /><LeapClock /></header>
       <p className="alert alert-info" style={{ margin: "12px 0" }}>תצוגה מקדימה עם נתונים סינתטיים בלבד (פיתוח). אלה לא הנתונים האמיתיים.</p>
       <div className="rangebar">{RANGES.map((r) => <button key={r.key} className={key === r.key ? "seg active" : "seg"} onClick={() => setKey(r.key)}>{r.label}</button>)}</div>
       <Analytics leads={leads} days={days} cover={days[0].day} range={range} />

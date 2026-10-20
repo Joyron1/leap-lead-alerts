@@ -184,9 +184,9 @@ export function cashBox(days: Day[], withdrawals: Withdrawal[]) {
 
 // ---------- CSV ----------
 export function leadsCsv(rows: Lead[]) {
-  const head = ["lead_id", "israel_time", "leap_day", "site", "state", "status", "payout", "pay_model", "source", "page", "loan_requested"];
+  const head = ["lead_id", "israel_time", "leap_time", "leap_day", "site", "state", "status", "payout", "pay_model", "source", "page", "loan_requested"];
   const esc = (v: unknown) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const iso = (ms: number) => new Date(ms).toLocaleString("sv-SE", { timeZone: "Asia/Jerusalem" });
-  const lines = rows.map((l) => [l.id, iso(l.ts), l.day, l.host, l.state, l.status, l.payout.toFixed(2), l.payModel, l.source, l.page, l.loan].map(esc).join(","));
+  const iso = (ms: number, timeZone: string) => new Date(ms).toLocaleString("sv-SE", { timeZone });
+  const lines = rows.map((l) => [l.id, iso(l.ts, "Asia/Jerusalem"), iso(l.ts, "America/Los_Angeles"), l.day, l.host, l.state, l.status, l.payout.toFixed(2), l.payModel, l.source, l.page, l.loan].map(esc).join(","));
   return "﻿" + [head.join(","), ...lines].join("\n"); // BOM so Excel opens it as UTF-8
 }

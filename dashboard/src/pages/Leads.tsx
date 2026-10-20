@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { leadsCsv, shortSite, type Lead } from "../lib/data";
 import { int, money } from "../lib/format";
-import { israelDateTime, longDay, shortDay, type Range } from "../lib/time";
+import { israelDateTime, leapDateTime, longDay, type Range } from "../lib/time";
 
 const PAGE = 50;
 const STATUS_HE: Record<string, string> = { accepted: "אושר", rejected: "נדחה", pending: "ממתין" };
@@ -78,13 +78,13 @@ export function Leads({ leads, cover, range, site, setSite }: {
       <div className="card table-wrap">
         <table className="leads">
           <thead>
-            <tr><th>זמן (ישראל)</th><th>יום Leap</th><th>אתר</th><th>מדינה</th><th>סטטוס</th><th>תשלום</th><th>מקור</th><th>עמוד</th><th>סכום מבוקש</th><th>מזהה</th></tr>
+            <tr><th>שעון Leap</th><th>שעון ישראל</th><th>אתר</th><th>מדינה</th><th>סטטוס</th><th>תשלום</th><th>מקור</th><th>עמוד</th><th>סכום מבוקש</th><th>מזהה</th></tr>
           </thead>
           <tbody>
             {view.map((l) => (
               <tr key={l.id}>
-                <td className="num">{israelDateTime(l.ts)}</td>
-                <td className="num muted">{shortDay(l.day)}</td>
+                <td className="num strong">{leapDateTime(l.ts)}</td>
+                <td className="num muted">{israelDateTime(l.ts)}</td>
                 <td><button className="link" onClick={() => setSite(l.host)}>{l.site}</button></td>
                 <td>{l.state}</td>
                 <td><span className={`pill pill-${l.status || "unknown"}`}>{STATUS_HE[l.status] ?? l.status}</span></td>

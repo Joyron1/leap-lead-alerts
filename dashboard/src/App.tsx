@@ -6,8 +6,9 @@ import { fetchLeads, fetchStats, fetchWithdrawals } from "./lib/api";
 import { chime, loadKaching, notificationsSupported, subscribeLive, systemNotify, unlockAudio, type LiveStatus } from "./lib/live";
 import { disablePush, enablePush, pushState, pushSupported, refreshPush, sendTestPush, type PushState } from "./lib/push";
 import { fireMarks, money } from "./lib/format";
-import { longDay, RANGES, relativeHe, resolveRange, todayPT, type RangeKey } from "./lib/time";
+import { leapTime, longDay, RANGES, relativeHe, resolveRange, todayPT, type RangeKey } from "./lib/time";
 import { Login } from "./components/Login";
+import { LeapClock } from "./components/LeapClock";
 import { Toasts, type Toast } from "./components/Toasts";
 import { Overview } from "./pages/Overview";
 import { Sites } from "./pages/Sites";
@@ -109,7 +110,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
   const announce = useCallback((l: Lead, test = false) => {
     const accepted = l.status === "accepted";
     const title = accepted ? `✅ ליד חדש – ${money(l.payout)} ${fireMarks(l.payout)}`.trim() : "❌ ליד נדחה";
-    const body = [l.site, l.state, l.loan && `סכום מבוקש ${l.loan}`].filter(Boolean).join(" · ") + (test ? " (בדיקה)" : "");
+    const body = [l.site, l.state, l.loan && `סכום מבוקש ${l.loan}`, `${leapTime(l.ts)} שעון Leap`].filter(Boolean).join(" · ") + (test ? " (בדיקה)" : "");
     const id = `${l.id}-${Date.now()}`;
     setToasts((t) => [{ id, title, body, tone: accepted ? "good" : "bad" } as Toast, ...t].slice(0, 5));
     setTimeout(() => dismiss(id), TOAST_MS);
@@ -250,6 +251,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
           ))}
         </nav>
         <span className="spacer" />
+        <LeapClock />
         <span className={`live live-${live}`} title={live === "live" ? "לידים חדשים מופיעים כאן מיד" : "הנתונים עדיין מתרעננים כל 2 דקות"}>
           <span aria-hidden>●</span> {live === "live" ? "חי" : live === "connecting" ? "מתחבר…" : "לא מחובר"}
         </span>

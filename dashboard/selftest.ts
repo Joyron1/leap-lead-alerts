@@ -2,7 +2,7 @@
 import { buildDaily, cashBox, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
 import { fireMarks, money, moneyShort, niceTicks } from "./src/lib/format";
 import { aggregate, concentration, heatmap, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
-import { addDays, pacificDay, pacificMidnight, resolveRange } from "./src/lib/time";
+import { addDays, leapClock, pacificDay, pacificMidnight, resolveRange } from "./src/lib/time";
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -16,6 +16,8 @@ eq("pacificDay: 06:59 UTC is still the previous Leap day (PDT)", pacificDay(Date
 eq("pacificDay: 07:00 UTC is the new Leap day (PDT)", pacificDay(Date.parse("2026-09-26T07:00:00Z")), "2026-09-26");
 eq("pacificMidnight in PDT = 07:00Z", new Date(pacificMidnight("2026-09-26")).toISOString(), "2026-09-26T07:00:00.000Z");
 eq("pacificMidnight in PST = 08:00Z", new Date(pacificMidnight("2026-01-15")).toISOString(), "2026-01-15T08:00:00.000Z");
+eq("Leap clock is Pacific time (PDT: UTC-7)", leapClock(Date.parse("2026-10-20T15:04:05Z")), "08:04:05");
+eq("Leap clock in winter (PST: UTC-8)", leapClock(Date.parse("2026-12-01T15:04:05Z")), "07:04:05");
 eq("addDays across month", addDays("2026-02-28", 1), "2026-03-01");
 const r7 = resolveRange("7d", "2025-08-13", "2026-09-26");
 eq("7d range", [r7.from, r7.to, r7.prev], ["2026-09-20", "2026-09-26", { from: "2026-09-13", to: "2026-09-19" }]);
