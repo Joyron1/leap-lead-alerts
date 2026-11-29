@@ -374,3 +374,65 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
   /* hero + three tiles would leave the fourth alone in its row: let it span */
   .tiles > :nth-child(4):last-child { grid-column: 1 / -1; }
 }
+
+/* ================= Ice: everything fits a phone screen, nothing scrolls sideways ================= */
+@media (max-width: 860px) {
+  /* seven range pills share the width instead of scrolling */
+  .rangebar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; overflow: visible; margin-inline: 0; padding: 0; }
+  .rangebar .seg { padding: 0; min-height: 38px; font-size: 12px; white-space: nowrap; }
+  .rangebar .range-dates { display: none; }
+
+  /* tables keep only the columns that fit; the rest stays on wider screens and in the CSV export */
+  table { font-size: 12.5px; }
+  th, td { padding: 9px 5px; }
+  th { font-size: 11.5px; }
+  th:first-child, td:first-child { padding-inline-start: 2px; }
+  .th-btn { font-size: inherit; min-height: 0; }
+  /* leads: Leap time · site · state · status · payout */
+  table.leads th:nth-child(n+7), table.leads td:nth-child(n+7), table.leads th:nth-child(2), table.leads td:nth-child(2) { display: none; }
+  table.leads td .link { min-height: 0; }
+  /* sites: site · leads · revenue · last lead */
+  table.sites th:nth-child(3), table.sites td:nth-child(3), table.sites th:nth-child(5), table.sites td:nth-child(5),
+  table.sites th:nth-child(6), table.sites td:nth-child(6), table.sites th:nth-child(7), table.sites td:nth-child(7) { display: none; }
+  /* analysis · site performance: site · leads · revenue · per lead · trend */
+  table.an-sites th:nth-child(3), table.an-sites td:nth-child(3), table.an-sites th:nth-child(4), table.an-sites td:nth-child(4),
+  table.an-sites th:nth-child(7), table.an-sites td:nth-child(7) { display: none; }
+  /* analysis · landing pages: page · leads · revenue · per lead */
+  table.an-pages th:nth-child(3), table.an-pages td:nth-child(3) { display: none; }
+  .page-cell { max-width: 130px; }
+  .pill { padding: 1px 6px; font-size: 11.5px; }
+  .status { font-size: 11.5px; }
+
+  /* small controls */
+  .segmented .seg { padding: 3px 8px; font-size: 11.5px; min-height: 30px; }
+  .chip { min-height: 32px; }
+  .card-head { gap: 8px; }
+  .barlist li { grid-template-columns: minmax(64px, 26%) 1fr auto; gap: 8px; }
+  .barlist .bl-detail { display: none; }           /* the detail is in the row's title and the table view */
+  .records .record-value { font-size: 24px; }
+  .tile-hero .tile-value, .cash-balance { font-size: clamp(30px, 10.5vw, 40px); }   /* long shekel amounts still fit */
+  .wd-amount { font-size: 15px; }
+  .tools.open { gap: 8px; }
+  .tools.open .email { flex-basis: 100%; overflow-wrap: anywhere; }
+}
+@media (max-width: 380px) {
+  .lc-label { display: none; }                      /* very narrow phones: the time alone, still in the accent colour */
+  .rangebar .seg { font-size: 11px; }
+  .tab { font-size: 12px; }
+}
+@media (max-width: 380px) {
+  table.an-sites th:nth-child(8), table.an-sites td:nth-child(8) { display: none; }   /* trend sparkline */
+  th, td { padding: 9px 4px; }
+}
+@media (max-width: 340px) {
+  table.leads th:nth-child(4), table.leads td:nth-child(4) { display: none; }         /* state */
+  table.an-pages th:nth-child(5), table.an-pages td:nth-child(5) { display: none; }   /* per lead */
+  table { font-size: 12px; }
+}
+.chart-bar { gap: 10px; }
+.chart-bar .link { white-space: nowrap; flex: none; }
+@media (max-width: 860px) {
+  /* labels such as "$2,500–$5,000" get the room they need before the bar does */
+  .barlist li { grid-template-columns: fit-content(48%) 1fr auto; }
+  .legend { gap: 6px 12px; }
+}

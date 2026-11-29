@@ -24,7 +24,7 @@ export function ColumnChart(props: {
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    const ro = new ResizeObserver((entries) => setWidth(Math.max(280, entries[0].contentRect.width)));
+    const ro = new ResizeObserver((entries) => setWidth(Math.max(200, entries[0].contentRect.width)));
     ro.observe(el);
     return () => ro.disconnect();
   }, [asTable]);

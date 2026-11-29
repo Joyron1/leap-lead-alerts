@@ -8,6 +8,8 @@ import { resolveRange, todayPT, addDays, RANGES, type RangeKey } from "./lib/tim
 import { Analytics } from "./pages/Analytics";
 import { Overview } from "./pages/Overview";
 import { Cash } from "./pages/Cash";
+import { Sites } from "./pages/Sites";
+import { Leads } from "./pages/Leads";
 import { LeapClock } from "./components/LeapClock";
 import { setDisplayCurrency } from "./lib/format";
 import type { Withdrawal } from "./lib/data";
@@ -72,12 +74,28 @@ function Preview() {
       <header className="topbar"><div className="brand">Snap Loans</div>
         <nav className="tabs">{["סקירה", "ניתוח", "אתרים", "לידים", "קופה"].map((t, i) => <button key={t} className={i === 0 ? "tab active" : "tab"}>{t}</button>)}</nav>
         <span className="spacer" /><span className="live live-live"><span aria-hidden>●</span> חי</span><LeapClock />
-        <button className="icon-btn menu-btn">⚙</button></header>
+        <button className="icon-btn menu-btn">⚙</button>
+        {/* static replica of the app's settings panel, to check its layout on a phone */}
+        <div className="tools open">
+          <div className="segmented"><button className="seg active">$ דולר</button><button className="seg">₪ שקל</button></div>
+          <span className="muted fx-rate">$1 = ₪3.310</span>
+          <button className="small push-on">🔔 התראות פעילות</button>
+          <button className="icon-btn">🔊</button>
+          <button className="link small">בדיקת התראה</button>
+          <span className="muted small">עודכן לפני 2 דק׳</span>
+          <button className="icon-btn">⟳</button>
+          <span className="muted small email" dir="ltr">snapcash198@example.com · צפייה</span>
+          <button className="link small">יציאה</button>
+        </div></header>
       <p className="alert alert-info" style={{ margin: "12px 0" }}>תצוגה מקדימה עם נתונים סינתטיים בלבד (פיתוח). אלה לא הנתונים האמיתיים.</p>
       <div className="rangebar">{RANGES.map((r) => <button key={r.key} className={key === r.key ? "seg active" : "seg"} onClick={() => setKey(r.key)}>{r.label}</button>)}</div>
-      <Analytics leads={leads} days={days} cover={days[0].day} range={range} />
-      <h2 style={{ marginTop: 32 }}>סקירה</h2>
-      <Overview leads={leads} days={days} cover={days[0].day} range={range} onSite={() => {}} />
+      {page === "sites" ? <Sites leads={leads} cover={days[0].day} range={range} today={today} onSite={() => {}} />
+        : page === "leads" ? <Leads leads={leads} cover={days[0].day} range={range} site="" setSite={() => {}} />
+        : (<>
+          <Analytics leads={leads} days={days} cover={days[0].day} range={range} />
+          <h2 style={{ marginTop: 32 }}>סקירה</h2>
+          <Overview leads={leads} days={days} cover={days[0].day} range={range} onSite={() => {}} />
+        </>)}
     </div>
   );
 }

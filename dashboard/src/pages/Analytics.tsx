@@ -205,7 +205,7 @@ export function Analytics({ leads, days, cover, range }: { leads: Lead[]; days: 
 
       <ChartCard title="ביצועי אתרים" sub={state ? `רק לידים מ-${state}` : "כל המדינות"}>
         <div className="table-wrap">
-          <table>
+          <table className="an-sites">
             <thead><tr><th>אתר</th><th>לידים</th><th>אישור</th><th>נדחו</th><th>הכנסה</th><th>לליד</th><th>נתח</th><th>מגמה שבועית</th></tr></thead>
             <tbody>
               {siteAgg.map((a, i) => (
@@ -238,7 +238,7 @@ export function Analytics({ leads, days, cover, range }: { leads: Lead[]; days: 
 
       <ChartCard title="עמודי נחיתה" sub={`אותו סוג עמוד בכל אתרי הערים יחד${noPage ? ` · ל-${int(noPage)} לידים אין עמוד (נקלטו רק מהדוח של Leap)` : ""}`}>
         <div className="table-wrap">
-          <table>
+          <table className="an-pages">
             <thead><tr><th>עמוד</th><th>לידים</th><th>אישור</th><th>הכנסה</th><th>לליד</th></tr></thead>
             <tbody>
               {pages.map((p) => (

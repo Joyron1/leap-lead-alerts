@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type R
 import { niceTicks } from "../lib/format";
 
 // Width of a container, tracked with ResizeObserver.
-function useWidth(min = 280): [RefObject<HTMLDivElement>, number] {
+function useWidth(min = 200): [RefObject<HTMLDivElement>, number] {
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(720);
   useEffect(() => {
@@ -142,7 +142,7 @@ const DAYS_LONG = ["ראשון", "שני", "שלישי", "רביעי", "חמיש
 export function Heatmap({ values, format, detail }: {
   values: number[][]; format: (n: number) => string; detail: (d: number, h: number) => string;
 }) {
-  const [ref, width] = useWidth(320);
+  const [ref, width] = useWidth(200);
   const [hover, setHover] = useState<[number, number] | null>(null);
   const [asTable, setAsTable] = useState(false);
   const max = Math.max(0, ...values.flat());
@@ -180,7 +180,7 @@ export function Heatmap({ values, format, detail }: {
                 ))}
               </g>
             ))}
-            {Array.from({ length: 8 }, (_, i) => i * 3).map((h) => (
+            {(cw < 16 ? [0, 6, 12, 18] : [0, 3, 6, 9, 12, 15, 18, 21]).map((h) => (
               <text key={h} x={m.left + h * cw + cw / 2} y={height - 6} textAnchor="middle" className="tick">{String(h).padStart(2, "0")}:00</text>
             ))}
           </svg>
@@ -212,7 +212,7 @@ export function TileMap({ values, format, detail, selected, onSelect }: {
   values: Map<string, number>; format: (n: number) => string; detail: (st: string) => string;
   selected: string; onSelect: (st: string) => void;
 }) {
-  const [ref, width] = useWidth(320);
+  const [ref, width] = useWidth(200);
   const [hover, setHover] = useState<string | null>(null);
   const max = Math.max(0, ...values.values());
   const cell = Math.min(58, (width - 4) / 12);
