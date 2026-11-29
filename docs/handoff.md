@@ -153,3 +153,10 @@ tsc --noEmit --strict --target es2022 --lib es2022,dom,dom.iterable /tmp/stub.d.
 ## Ideas discussed but not built
 - Storing applicant PII (name/phone/email…) for future campaigns — deliberately NOT built; needs review of the Leap publisher agreement, TCPA/CCPA consent language, and must never include SSN/DOB/bank data. If done, store in a locked Supabase table, not WordPress.
 - Weekly summary, quiet-day alert, dashboard/export.
+
+## 2026-11-30: keyword-report cron switched off
+At the owner's request the pg_cron job `keyword_report_weekly` was unscheduled (`cron.unschedule`). The
+function is still deployed. Its secrets (`GSC_SA_JSON`, `ANTHROPIC_API_KEY`) were never set, so the weekly
+run only sent a "report failed" Telegram message. To turn it back on: set the secrets, test with
+`{"dry":true}`, then re-run `supabase/migrations/20260912000100_keyword_report_cron.sql`.
+Note: that migration re-creates the job, so do not replay all migrations blindly on this project.
