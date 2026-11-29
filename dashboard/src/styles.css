@@ -263,6 +263,14 @@ button.link.danger { color: var(--bad); }
 .sparkline .spark-dot { fill: var(--series); }
 table.compact th, table.compact td { padding: 4px 6px; font-size: 11px; }
 
+/* ---------- records / currency ---------- */
+.records { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+@media (max-width: 860px) { .records { grid-template-columns: 1fr; } }
+.record { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--page); display: flex; flex-direction: column; gap: 3px; }
+.record-value { font-size: 28px; font-weight: 600; }
+.record-day { font-size: 13px; font-weight: 600; }
+.fx-rate { font-size: 11px; white-space: nowrap; }
+
 /* ---------- Leap clock ---------- */
 .leap-clock {
   display: inline-flex; align-items: baseline; gap: 8px; padding: 4px 12px; border-radius: 999px;

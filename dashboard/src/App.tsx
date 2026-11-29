@@ -5,7 +5,8 @@ import { buildDaily, leadsCoverageFrom, normalizeLead, type Lead, type RawLead, 
 import { fetchLeads, fetchStats, fetchWithdrawals } from "./lib/api";
 import { chime, loadKaching, notificationsSupported, subscribeLive, systemNotify, unlockAudio, type LiveStatus } from "./lib/live";
 import { disablePush, enablePush, pushState, pushSupported, refreshPush, sendTestPush, type PushState } from "./lib/push";
-import { fireMarks, money } from "./lib/format";
+import { fireMarks, money, setDisplayCurrency, type Currency } from "./lib/format";
+import { cachedFx, loadFx, type Fx } from "./lib/fx";
 import { leapTime, longDay, RANGES, relativeHe, resolveRange, todayPT, type RangeKey } from "./lib/time";
 import { Login } from "./components/Login";
 import { LeapClock } from "./components/LeapClock";
@@ -88,6 +89,13 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
   const [live, setLive] = useState<LiveStatus>("connecting");
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [sound, setSound] = useState(() => store.get("sound") !== "off");
+  // Display currency. Data is always dollars; ₪ multiplies by the latest USD→ILS rate at render time.
+  const [currency, setCurrency] = useState<Currency>(() => (store.get("currency") === "ILS" ? "ILS" : "USD"));
+  const [fx, setFx] = useState<Fx | null>(cachedFx);
+  useEffect(() => { loadFx().then((f) => f && setFx(f)); }, []);
+  useEffect(() => store.set("currency", currency), [currency]);
+  const showIls = currency === "ILS" && !!fx;
+  setDisplayCurrency(showIls ? "ILS" : "USD", fx?.rate ?? 0);   // before any child formats an amount
   const [perm, setPerm] = useState(() => (notificationsSupported() ? Notification.permission : "denied"));
   const soundRef = useRef(sound);
   soundRef.current = sound;
@@ -252,6 +260,13 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
         </nav>
         <span className="spacer" />
         <LeapClock />
+        <div className="segmented" role="radiogroup" aria-label="מטבע תצוגה">
+          <button role="radio" aria-checked={!showIls} className={!showIls ? "seg active" : "seg"} onClick={() => setCurrency("USD")}>$ דולר</button>
+          <button role="radio" aria-checked={showIls} className={showIls ? "seg active" : "seg"} disabled={!fx}
+            title={fx ? `שער ${fx.rate.toFixed(4)} ₪ לדולר, מעודכן ל-${longDay(fx.date)} (${fx.source})` : "שער הדולר עוד לא נטען"}
+            onClick={() => { setCurrency("ILS"); loadFx().then((f) => f && setFx(f)); }}>₪ שקל</button>
+        </div>
+        {showIls && fx && <span className="muted fx-rate" title={`מקור: ${fx.source}`}>$1 = ₪{fx.rate.toFixed(3)}</span>}
         <span className={`live live-${live}`} title={live === "live" ? "לידים חדשים מופיעים כאן מיד" : "הנתונים עדיין מתרעננים כל 2 דקות"}>
           <span aria-hidden>●</span> {live === "live" ? "חי" : live === "connecting" ? "מתחבר…" : "לא מחובר"}
         </span>

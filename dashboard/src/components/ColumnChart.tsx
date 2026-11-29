@@ -13,8 +13,9 @@ export function ColumnChart(props: {
   tickLabel: (c: Column) => string;
   caption: string;
   height?: number;
+  scale?: number;   // display units per data unit (currency rate) so axis ticks are round in what is shown
 }) {
-  const { data, format, formatAxis, tickLabel, caption, height = 240 } = props;
+  const { data, format, formatAxis, tickLabel, caption, height = 240, scale = 1 } = props;
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
   const [active, setActive] = useState<number | null>(null);
@@ -31,7 +32,7 @@ export function ColumnChart(props: {
   const m = { top: 12, right: 8, bottom: 26, left: 48 };
   const iw = width - m.left - m.right;
   const ih = height - m.top - m.bottom;
-  const ticks = niceTicks(Math.max(0, ...data.map((d) => d.value)));
+  const ticks = niceTicks(Math.max(0, ...data.map((d) => d.value)) * scale).map((t) => t / scale);
   const top = ticks[ticks.length - 1] || 1;
   const band = data.length ? iw / data.length : iw;
   const bw = Math.max(1, Math.min(24, band - 2));

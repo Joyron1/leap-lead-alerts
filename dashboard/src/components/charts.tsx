@@ -43,15 +43,15 @@ export function ChartCard({ title, sub, controls, children }: { title: string; s
 // ---------- multi-series line chart ----------
 export type Series = { key: string; label: string; color: string; values: number[] };
 
-export function LineChart({ series, xLabels, xTitle, format, formatAxis, height = 280 }: {
+export function LineChart({ series, xLabels, xTitle, format, formatAxis, height = 280, scale = 1 }: {
   series: Series[]; xLabels: string[]; xTitle: (i: number) => string;
-  format: (n: number) => string; formatAxis: (n: number) => string; height?: number;
+  format: (n: number) => string; formatAxis: (n: number) => string; height?: number; scale?: number;
 }) {
   const [ref, width] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
   const n = xLabels.length;
-  const ticks = niceTicks(Math.max(0, ...series.flatMap((s) => s.values)));
+  const ticks = niceTicks(Math.max(0, ...series.flatMap((s) => s.values)) * scale).map((t) => t / scale);
   const top = ticks[ticks.length - 1] || 1;
 
   // Direct end labels only when there is room and they would not collide (never stack them).

@@ -9,6 +9,7 @@ import { Analytics } from "./pages/Analytics";
 import { Overview } from "./pages/Overview";
 import { Cash } from "./pages/Cash";
 import { LeapClock } from "./components/LeapClock";
+import { setDisplayCurrency } from "./lib/format";
 import type { Withdrawal } from "./lib/data";
 
 // Synthetic withdrawals for the cash box preview (not the real figures).
@@ -56,6 +57,8 @@ function Preview() {
   const days = buildDaily([], leads, today);
   const range = resolveRange(key, days[0].day, today);
   const page = new URLSearchParams(location.search).get("page");
+  // ?cur=ils previews the shekel display with a fixed example rate.
+  setDisplayCurrency(new URLSearchParams(location.search).get("cur") === "ils" ? "ILS" : "USD", 3.31);
   if (page === "cash" || page === "cash-viewer") {
     return (
       <div className="app">

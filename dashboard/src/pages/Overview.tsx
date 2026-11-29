@@ -2,7 +2,7 @@ import { ColumnChart, type Column } from "../components/ColumnChart";
 import { BarList } from "../components/BarList";
 import { StatTile } from "../components/StatTile";
 import { dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Day, type Lead } from "../lib/data";
-import { int, money, moneyShort, pct } from "../lib/format";
+import { int, money, moneyScale, moneyShort, pct } from "../lib/format";
 import { daysInclusive, longDay, monthLabel, shortDay, type Range } from "../lib/time";
 
 const STATE_NAMES: Record<string, string> = {
@@ -60,7 +60,7 @@ export function Overview({ leads, days, cover, range, onSite }: {
       </section>
 
       <section className="card">
-        <ColumnChart data={cols} format={money} formatAxis={moneyShort} tickLabel={tickLabel} caption={caption} />
+        <ColumnChart data={cols} format={money} formatAxis={moneyShort} tickLabel={tickLabel} caption={caption} scale={moneyScale()} />
       </section>
 
       {partial && (

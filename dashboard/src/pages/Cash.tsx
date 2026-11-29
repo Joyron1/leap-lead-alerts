@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { addWithdrawal, deleteWithdrawal } from "../lib/api";
 import { cashBox, type Day, type Withdrawal } from "../lib/data";
-import { money, pct } from "../lib/format";
+import { displayCurrency, money, pct } from "../lib/format";
 import { addDays, longDay, todayPT } from "../lib/time";
 
 const israelToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(new Date());
@@ -147,7 +147,7 @@ export function Cash({ days, withdrawals, onChanged, canEdit }: {
           <form className="card wd-form" onSubmit={submit}>
             <h2>משיכה חדשה</h2>
             <label className="field">
-              <span>סכום</span>
+              <span>סכום בדולרים{displayCurrency() === "ILS" ? " (המשיכות נרשמות תמיד בדולר)" : ""}</span>
               <span className="money-input">
                 <span className="prefix" aria-hidden>$</span>
                 <input inputMode="decimal" dir="ltr" required placeholder="0.00" value={amount} aria-invalid={!!amount && !valid}

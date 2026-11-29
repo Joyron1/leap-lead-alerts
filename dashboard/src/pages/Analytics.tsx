@@ -3,12 +3,12 @@ import { ColumnChart } from "../components/ColumnChart";
 import { BarList } from "../components/BarList";
 import { ChartCard, Heatmap, LineChart, Segmented, Sparkline, TileMap, type Series } from "../components/charts";
 import {
-  aggregate, byLoan, byPage, concentration, heatmap, METRICS, metricValue, monthly, payoutHistogram, total,
+  aggregate, byLoan, byPage, concentration, dayRecords, heatmap, METRICS, metricValue, monthly, payoutHistogram, total,
   weekStart, weeklyBy, weeks, type Metric, type Tz,
 } from "../lib/analytics";
 import { shortSite, type Day, type Lead } from "../lib/data";
-import { int, money, moneyShort, pct } from "../lib/format";
-import { longDay, monthLabel, shortDay, type Range } from "../lib/time";
+import { int, money, moneyScale, moneyShort, pct } from "../lib/format";
+import { longDay, monthLabel, shortDay, todayPT, type Range } from "../lib/time";
 
 // Categorical slots (validated light + dark, adjacent pairs). A site keeps its slot while selected,
 // so colour follows the site, never its rank.
@@ -17,6 +17,8 @@ const MAX_SERIES = SLOTS.length;
 
 const fmtMetric = (m: Metric) => (m === "earnings" || m === "epl" ? money : m === "leads" ? int : pct);
 const axisMetric = (m: Metric) => (m === "earnings" || m === "epl" ? moneyShort : m === "leads" ? int : (n: number) => pct(n));
+const isMoney = (m: Metric) => m === "earnings" || m === "epl";
+const weekdayHe = (day: string) => new Intl.DateTimeFormat("he-IL", { weekday: "long", timeZone: "UTC" }).format(new Date(day + "T12:00:00Z"));
 const HOURS = (h: number) => `${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00`;
 
 export function Analytics({ leads, days, cover, range }: { leads: Lead[]; days: Day[]; cover: string; range: Range }) {
@@ -89,6 +91,7 @@ export function Analytics({ leads, days, cover, range }: { leads: Lead[]; days: 
   const pages = byPage(both).sort((a, b) => b.earnings - a.earnings).slice(0, 15);
   const noPage = both.filter((l) => !l.page).length;
   const hist12 = monthly(days);
+  const rec = dayRecords(days, todayPT());
 
   const filtered = site || state;
 
@@ -131,6 +134,31 @@ export function Analytics({ leads, days, cover, range }: { leads: Lead[]; days: 
         </div>
       </section>
 
+      {rec && (
+        <ChartCard title="שיאים של כל הזמנים" sub={`מתוך ${int(rec.activeDays)} ימים עם לידים, מאז ${longDay(days[0].day)} (לא מושפע מהטווח או מהסינון)`}>
+          <div className="records">
+            <div className="record">
+              <div className="tile-label"><span aria-hidden>🏆</span> היום הטוב ביותר</div>
+              <div className="record-value num">{money(rec.best.earnings)}</div>
+              <div className="record-day">{weekdayHe(rec.best.day)}, <span className="num">{longDay(rec.best.day)}</span></div>
+              <div className="muted small">{int(rec.best.leads)} לידים · {money(rec.best.earnings / rec.best.leads)} לליד · פי {(rec.best.earnings / (rec.avg || 1)).toFixed(1)} מיום ממוצע</div>
+            </div>
+            <div className="record">
+              <div className="tile-label"><span aria-hidden>📉</span> היום החלש ביותר</div>
+              <div className="record-value num">{money(rec.worst.earnings)}</div>
+              <div className="record-day">{weekdayHe(rec.worst.day)}, <span className="num">{longDay(rec.worst.day)}</span></div>
+              <div className="muted small">{int(rec.worst.leads)} לידים · {money(rec.worst.earnings / rec.worst.leads)} לליד{rec.zeroDays ? ` · בנוסף היו ${int(rec.zeroDays)} ימים בלי אף ליד` : ""}</div>
+            </div>
+            <div className="record">
+              <div className="tile-label"><span aria-hidden>📥</span> הכי הרבה לידים ביום</div>
+              <div className="record-value num">{int(rec.mostLeads.leads)}</div>
+              <div className="record-day">{weekdayHe(rec.mostLeads.day)}, <span className="num">{longDay(rec.mostLeads.day)}</span></div>
+              <div className="muted small">{money(rec.mostLeads.earnings)} · יום ממוצע מכניס {money(rec.avg)}</div>
+            </div>
+          </div>
+        </ChartCard>
+      )}
+
       <ChartCard title="מגמה שבועית" sub={`לפי שבוע (ראשון עד שבת)${partialWeek ? ", השבוע האחרון עדיין חלקי" : ""}. בחר עד ${MAX_SERIES} אתרים להשוואה.`}
         controls={<Segmented label="מדד" options={METRICS} value={trendMetric} onChange={setTrendMetric} />}>
         <div className="chips">
@@ -147,7 +175,7 @@ export function Analytics({ leads, days, cover, range }: { leads: Lead[]; days: 
           {chosen.length > 0 && <button className="link small" onClick={() => setPicked([])}>הצג את כל הרשת</button>}
         </div>
         <LineChart series={series} xLabels={weekList.map(shortDay)} xTitle={(i) => `שבוע של ${longDay(weekList[i])}`}
-          format={fmtMetric(trendMetric)} formatAxis={axisMetric(trendMetric)} />
+          format={fmtMetric(trendMetric)} formatAxis={axisMetric(trendMetric)} scale={isMoney(trendMetric) ? moneyScale() : 1} />
       </ChartCard>
 
       <section className="two-col wide-first">
@@ -229,7 +257,7 @@ export function Analytics({ leads, days, cover, range }: { leads: Lead[]; days: 
         </ChartCard>
         <ChartCard title="הכנסה לליד לפי חודש" sub="האם כל ליד שווה יותר או פחות עם הזמן">
           <ColumnChart data={hist12.map((m) => ({ key: m.key, label: m.key, value: Math.round(m.epl * 100) / 100, detail: `${int(m.leads)} לידים` }))}
-            format={money} formatAxis={moneyShort} tickLabel={(c) => monthLabel(c.label)} caption="הכנסה לליד" height={220} />
+            format={money} formatAxis={moneyShort} tickLabel={(c) => monthLabel(c.label)} caption="הכנסה לליד" height={220} scale={moneyScale()} />
         </ChartCard>
       </section>
     </div>

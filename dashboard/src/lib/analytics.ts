@@ -137,3 +137,17 @@ export function monthly(days: Day[]) {
   }
   return [...m.values()].map((x) => ({ ...x, earnings: Math.round(x.earnings * 100) / 100, epl: x.leads ? x.earnings / x.leads : 0 }));
 }
+
+// ---------- records: best and worst day ever ----------
+// Only finished Leap days count (today is still filling up). "Worst" is the weakest day that had at
+// least one lead; days with no leads at all are counted separately so they do not all tie at $0.
+export function dayRecords(days: Day[], today: string) {
+  const done = days.filter((d) => d.day < today);
+  const active = done.filter((d) => d.leads > 0);
+  if (!active.length) return null;
+  const best = active.reduce((a, b) => (b.earnings > a.earnings ? b : a));
+  const worst = active.reduce((a, b) => (b.earnings < a.earnings ? b : a));
+  const mostLeads = active.reduce((a, b) => (b.leads > a.leads ? b : a));
+  const total = active.reduce((s, d) => s + d.earnings, 0);
+  return { best, worst, mostLeads, zeroDays: done.length - active.length, activeDays: active.length, avg: total / active.length };
+}

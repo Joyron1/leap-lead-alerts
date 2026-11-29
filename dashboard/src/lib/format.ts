@@ -1,14 +1,29 @@
 // Sign before the currency symbol: −$217.55, never $-217.55.
 const sign = (n: number) => (n < 0 && Math.abs(n) >= 0.005 ? "−" : "");
 
-export const money = (n: number) =>
-  sign(n) + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// ---------- display currency ----------
+// Every amount in the data is US dollars (that is what Leap pays). The header toggle only changes how
+// amounts are DISPLAYED: money()/moneyShort() multiply by the current USD→ILS rate. Entry stays in $.
+export type Currency = "USD" | "ILS";
+let cur: { code: Currency; rate: number } = { code: "USD", rate: 1 };
+export function setDisplayCurrency(code: Currency, usdToIls: number) {
+  cur = code === "ILS" && usdToIls > 0 ? { code, rate: usdToIls } : { code: "USD", rate: 1 };
+}
+export const displayCurrency = () => cur.code;
+// Multiply a dollar value by this to get the displayed value (charts use it for clean axis ticks).
+export const moneyScale = () => cur.rate;
+const symbol = () => (cur.code === "ILS" ? "₪" : "$");
+
+export const money = (n: number) => {
+  const v = n * cur.rate;
+  return sign(v) + symbol() + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
 
 // Axis / compact: $0.6 · $12 · $1.2K
 export const moneyShort = (n: number) => {
-  const a = Math.abs(n);
-  if (a >= 1000) return sign(n) + "$" + (a / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "K";
-  return sign(n) + "$" + a.toLocaleString("en-US", { maximumFractionDigits: a < 10 ? 2 : 0 });
+  const v = n * cur.rate, a = Math.abs(v);
+  if (a >= 1000) return sign(v) + symbol() + (a / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "K";
+  return sign(v) + symbol() + a.toLocaleString("en-US", { maximumFractionDigits: a < 10 ? 2 : 0 });
 };
 
 export const int = (n: number) => n.toLocaleString("en-US");

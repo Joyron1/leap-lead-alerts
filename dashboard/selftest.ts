@@ -1,7 +1,7 @@
 // `npm run selftest` — checks the pure data logic (no network, no credentials).
 import { buildDaily, cashBox, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
-import { fireMarks, money, moneyShort, niceTicks } from "./src/lib/format";
-import { aggregate, concentration, heatmap, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
+import { fireMarks, money, moneyScale, moneyShort, niceTicks, setDisplayCurrency } from "./src/lib/format";
+import { aggregate, concentration, dayRecords, heatmap, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
 import { addDays, leapClock, pacificDay, pacificMidnight, resolveRange } from "./src/lib/time";
 
 let failed = 0;
@@ -85,6 +85,24 @@ eq("concentration: top 25% of these leads = 27.8 / 30.2", Math.round(concentrati
 eq("normalizePage strips query, trailing slash, host", [normalizePage("/get-a-loan/?utm=x"), normalizePage("https://a.snaploans.cash/Rates-Fees/"), normalizePage("/")], ["/get-a-loan", "/rates-fees", "/"]);
 eq("aggregate: accept rate and EPL", (() => { const a = aggregate(leads, () => "x")[0]; return [a.leads, a.accepted, a.rejected, Math.round(a.epl * 100) / 100]; })(), [4, 3, 1, 7.55]);
 eq("weeklyBy sums into the right week", weeklyBy(leads, ["jackson.snaploans.cash"], (l) => l.host, weeks("2026-09-20", "2026-09-26"), "earnings"), [[27.8]]);
+
+// --- display currency ---
+setDisplayCurrency("ILS", 3.5);
+eq("ILS display multiplies by the rate", [money(10), money(-2), moneyShort(1000), moneyScale()], ["₪35.00", "−₪7.00", "₪3.5K", 3.5]);
+setDisplayCurrency("ILS", 0);
+eq("no rate -> stays in dollars", money(10), "$10.00");
+setDisplayCurrency("USD", 3.5);
+eq("back to USD", [money(10), moneyScale()], ["$10.00", 1]);
+
+// --- records ---
+const recDays = [
+  { day: "2026-01-01", leads: 2, accepted: 2, earnings: 5 }, { day: "2026-01-02", leads: 0, accepted: 0, earnings: 0 },
+  { day: "2026-01-03", leads: 9, accepted: 9, earnings: 3 }, { day: "2026-01-04", leads: 4, accepted: 4, earnings: 40 },
+  { day: "2026-01-05", leads: 50, accepted: 50, earnings: 999 },   // today: still filling, must not count
+];
+const rec = dayRecords(recDays, "2026-01-05")!;
+eq("records: best / worst (with leads) / most leads / zero days", [rec.best.day, rec.worst.day, rec.mostLeads.day, rec.zeroDays, rec.activeDays, rec.avg], ["2026-01-04", "2026-01-03", "2026-01-03", 1, 3, 16]);
+eq("records: nothing finished yet", dayRecords(recDays.slice(4), "2026-01-05"), null);
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 if (failed) throw new Error(`${failed} self-test check(s) failed`);
