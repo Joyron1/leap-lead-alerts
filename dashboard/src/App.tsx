@@ -84,6 +84,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [, setTick] = useState(0);
+  const [menu, setMenu] = useState(false);   // phone: settings and actions fold behind one button
 
   // ---------- live alerts ----------
   const [live, setLive] = useState<LiveStatus>("connecting");
@@ -259,7 +260,12 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
           ))}
         </nav>
         <span className="spacer" />
+        <span className={`live live-${live}`} title={live === "live" ? "לידים חדשים מופיעים כאן מיד" : "הנתונים עדיין מתרעננים כל 2 דקות"}>
+          <span aria-hidden>●</span> {live === "live" ? "חי" : live === "connecting" ? "מתחבר…" : "לא מחובר"}
+        </span>
         <LeapClock />
+        <button className="icon-btn menu-btn" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label="הגדרות ופעולות">{menu ? "✕" : "⚙"}</button>
+        <div className={menu ? "tools open" : "tools"}>
         <div className="segmented" role="radiogroup" aria-label="מטבע תצוגה">
           <button role="radio" aria-checked={!showIls} className={!showIls ? "seg active" : "seg"} onClick={() => setCurrency("USD")}>$ דולר</button>
           <button role="radio" aria-checked={showIls} className={showIls ? "seg active" : "seg"} disabled={!fx}
@@ -267,9 +273,6 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
             onClick={() => { setCurrency("ILS"); loadFx().then((f) => f && setFx(f)); }}>₪ שקל</button>
         </div>
         {showIls && fx && <span className="muted fx-rate" title={`מקור: ${fx.source}`}>$1 = ₪{fx.rate.toFixed(3)}</span>}
-        <span className={`live live-${live}`} title={live === "live" ? "לידים חדשים מופיעים כאן מיד" : "הנתונים עדיין מתרעננים כל 2 דקות"}>
-          <span aria-hidden>●</span> {live === "live" ? "חי" : live === "connecting" ? "מתחבר…" : "לא מחובר"}
-        </span>
         {push !== "unsupported" ? (
           <button className={push === "on" ? "small push-on" : "small"} onClick={togglePush} disabled={pushBusy || push === "denied"}
             aria-pressed={push === "on"}
@@ -290,6 +293,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
         <button className="icon-btn" onClick={load} disabled={loading} title="רענון">⟳</button>
         <span className="muted small email" dir="ltr">{email}{role === "viewer" ? " · צפייה" : ""}</span>
         <button className="link small" onClick={() => supabase.auth.signOut()}>יציאה</button>
+        </div>
       </header>
 
       <div className="rangebar" role="radiogroup" aria-label="טווח תאריכים" hidden={tab === "cash"}>

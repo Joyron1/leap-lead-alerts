@@ -2,8 +2,8 @@ import { ColumnChart, type Column } from "../components/ColumnChart";
 import { BarList } from "../components/BarList";
 import { StatTile } from "../components/StatTile";
 import { dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Day, type Lead } from "../lib/data";
-import { int, money, moneyScale, moneyShort, pct } from "../lib/format";
-import { daysInclusive, longDay, monthLabel, shortDay, type Range } from "../lib/time";
+import { fireMarks, int, money, moneyScale, moneyShort, pct } from "../lib/format";
+import { daysInclusive, leapTime, longDay, monthLabel, relativeHe, shortDay, type Range } from "../lib/time";
 
 const STATE_NAMES: Record<string, string> = {
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
@@ -41,6 +41,7 @@ export function Overview({ leads, days, cover, range, onSite }: {
   }
 
   // Per-site / per-state detail only exists from the per-lead coverage start.
+  const recent = leads.filter((l) => l.day >= range.from && l.day <= range.to).slice(0, 6);   // leads are newest first
   const bFrom = range.from < cover ? cover : range.from;
   const partial = range.from < cover;
   const sites = groupBy(leads, bFrom, range.to, (l) => l.host).map((b) => ({
@@ -61,6 +62,20 @@ export function Overview({ leads, days, cover, range, onSite }: {
 
       <section className="card">
         <ColumnChart data={cols} format={money} formatAxis={moneyShort} tickLabel={tickLabel} caption={caption} scale={moneyScale()} />
+      </section>
+
+      <section className="card">
+        <h2>לידים אחרונים</h2>
+        {recent.length ? (
+          <ul className="feed">
+            {recent.map((l) => (
+              <li key={l.id}>
+                <span className="who">{l.site}{l.state ? ` · ${l.state}` : ""}<small>{relativeHe(l.ts)} · <span className="num">{leapTime(l.ts)}</span> שעון Leap{l.status === "rejected" ? " · נדחה" : l.status === "pending" ? " · ממתין" : ""}</small></span>
+                <span className={l.status === "accepted" ? "amt num" : "amt rej num"}>{money(l.payout)}{l.payout >= 10 ? ` ${fireMarks(l.payout)}` : ""}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted empty">אין לידים בטווח הזה.</p>}
       </section>
 
       {partial && (

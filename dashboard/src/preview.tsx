@@ -69,7 +69,10 @@ function Preview() {
   }
   return (
     <div className="app">
-      <header className="topbar"><div className="brand">Snap Loans</div><span className="spacer" /><LeapClock /></header>
+      <header className="topbar"><div className="brand">Snap Loans</div>
+        <nav className="tabs">{["סקירה", "ניתוח", "אתרים", "לידים", "קופה"].map((t, i) => <button key={t} className={i === 0 ? "tab active" : "tab"}>{t}</button>)}</nav>
+        <span className="spacer" /><span className="live live-live"><span aria-hidden>●</span> חי</span><LeapClock />
+        <button className="icon-btn menu-btn">⚙</button></header>
       <p className="alert alert-info" style={{ margin: "12px 0" }}>תצוגה מקדימה עם נתונים סינתטיים בלבד (פיתוח). אלה לא הנתונים האמיתיים.</p>
       <div className="rangebar">{RANGES.map((r) => <button key={r.key} className={key === r.key ? "seg active" : "seg"} onClick={() => setKey(r.key)}>{r.label}</button>)}</div>
       <Analytics leads={leads} days={days} cover={days[0].day} range={range} />

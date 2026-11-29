@@ -91,3 +91,12 @@ npm run typecheck   # tsc
 npm run selftest    # pure data/time logic, no network
 npm run build       # production bundle in dist/
 ```
+
+## Design: "Ice" control room (since 2026-11-30)
+
+One committed dark theme chosen by the owner (no light mode): blue-black panels, a cool blue accent,
+IBM Plex Sans Hebrew for text and IBM Plex Mono for every number. Mobile first: under 860px the five
+sections are a fixed bottom tab bar, the range pills scroll sideways in one row, the header keeps only
+brand / live dot / Leap clock, and everything else (currency, notifications, sound, refresh, sign-out)
+folds behind the ⚙ button. The overview has a "recent leads" feed. Tokens live at the top of
+`src/styles.css`; the phone rules are in the "Ice layout" section at its end.
