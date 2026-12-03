@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchStockChart, fetchStockInfo, type StockChart, type StockInfo } from "../lib/api";
+import { fetchStockChart, fetchStockInfo, fetchStockSummary, type StockChart, type StockInfo, type StockSummary } from "../lib/api";
 import { longDay, relativeHe } from "../lib/time";
 import type { Account, Holding } from "../lib/portfolio";
 import { pct } from "../lib/format";
@@ -23,11 +23,19 @@ const stamp = (t: number, intraday: boolean) => new Intl.DateTimeFormat("he-IL",
   : { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", year: "numeric" }).format(new Date(t));
 
 // One holding: its price over time, the owners' position in it, and the day's market figures.
-export function Stock({ holding, account, onBack, load = fetchStockChart, loadInfo = fetchStockInfo }: {
+export function Stock({ holding, account, onBack, load = fetchStockChart, loadInfo = fetchStockInfo, loadSummary = fetchStockSummary }: {
   holding: Holding; account: Account | null; onBack: () => void;
   load?: (symbol: string, range: StockRange) => Promise<StockChart>;
   loadInfo?: (symbol: string) => Promise<StockInfo>;
+  loadSummary?: (symbol: string) => Promise<StockSummary | null>;
 }) {
+  const [summary, setSummary] = useState<StockSummary | null>(null);
+  useEffect(() => {
+    let on = true;
+    setSummary(null);
+    loadSummary(holding.symbol).then((s) => { if (on) setSummary(s); }).catch(() => { /* the page works without it */ });
+    return () => { on = false; };
+  }, [holding.symbol, loadSummary]);
   const [info, setInfo] = useState<StockInfo | null>(null);
   useEffect(() => {
     let on = true;
@@ -96,6 +104,21 @@ export function Stock({ holding, account, onBack, load = fetchStockChart, loadIn
           : pts.length > 1 ? <PriceChart points={pts} intraday={range === "1d" || range === "5d"} refLine={range === "1d" ? m?.prevClose ?? null : null} cost={avgCost} dim={busy} />
           : <p className="muted empty">{busy ? "טוען את הגרף…" : "אין נתוני מחיר לטווח הזה."}</p>}
       </section>
+
+      {summary ? (
+        <section className="card">
+          <div className="card-head"><div>
+            <h2>סיכום יומי</h2>
+            {summary.at !== null && <p className="muted small">נכתב {relativeHe(summary.at)}, {stamp(summary.at, true)}</p>}
+          </div></div>
+          <dl className="brief">
+            <div><dt>מה קרה במחיר</dt><dd dir="auto">{summary.price}</dd></div>
+            <div><dt>מה עולה מהחדשות</dt><dd dir="auto">{summary.news}</dd></div>
+            <div><dt>הדוח הרבעוני הבא</dt><dd dir="auto">{summary.earnings}</dd></div>
+          </dl>
+          <p className="note small">הסיכום נכתב אוטומטית על ידי Claude מנתונים ציבוריים, פעם ביום אחרי סגירת המסחר. הוא מידע בלבד, לא המלצה לקנות או למכור, ועלול לטעות.</p>
+        </section>
+      ) : account?.summaryError ? <p className="alert alert-error" dir="auto">⚠ הסיכום היומי לא נכתב: {account.summaryError}</p> : null}
 
       <section>
         <h2 className="section-title">הפוזיציה שלך</h2>

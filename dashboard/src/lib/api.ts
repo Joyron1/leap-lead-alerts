@@ -57,7 +57,7 @@ const ts = (v: unknown): number | null => (typeof v === "string" && Number.isFin
 export async function fetchPortfolio(): Promise<{ positions: Position[]; account: Account | null }> {
   const [pos, acc] = await Promise.all([
     supabase.from("ibkr_positions").select("conid,symbol,description,asset_class,currency,quantity,multiplier,cost_basis,close_price,fx_to_base,last_price,prev_close,quote_at"),
-    supabase.from("ibkr_account").select("base_currency,cash,nav_reported,report_date,synced_at,sync_error,quote_error").maybeSingle(),
+    supabase.from("ibkr_account").select("base_currency,cash,nav_reported,report_date,synced_at,sync_error,quote_error,summary_error").maybeSingle(),
   ]);
   if (pos.error) throw new Error(`ibkr_positions: ${pos.error.message}`);
   if (acc.error) throw new Error(`ibkr_account: ${acc.error.message}`);
@@ -72,7 +72,7 @@ export async function fetchPortfolio(): Promise<{ positions: Position[]; account
     positions,
     account: a && {
       base: String(a.base_currency ?? "USD"), cash: n(a.cash), navReported: n(a.nav_reported), reportDate: (a.report_date as string) ?? null,
-      syncedAt: ts(a.synced_at), syncError: (a.sync_error as string) ?? null, quoteError: (a.quote_error as string) ?? null,
+      syncedAt: ts(a.synced_at), syncError: (a.sync_error as string) ?? null, quoteError: (a.quote_error as string) ?? null, summaryError: (a.summary_error as string) ?? null,
     },
   };
 }
@@ -103,4 +103,12 @@ export async function fetchStockInfo(symbol: string): Promise<StockInfo> {
   if (error) throw new Error(error.message);
   if (!data?.ok) throw new Error(String(data?.error ?? "no data"));
   return { profile: data.profile ?? null, metrics: data.metrics ?? null, analysts: data.analysts ?? null, earnings: data.earnings ?? null, news: data.news ?? [] };
+}
+
+export type StockSummary = { price: string; news: string; earnings: string; at: number | null };
+// The daily written briefing for one held stock (written once a day by ibkr-sync; admins only through RLS).
+export async function fetchStockSummary(symbol: string): Promise<StockSummary | null> {
+  const { data, error } = await supabase.from("ibkr_summaries").select("price,news,earnings,generated_at").eq("symbol", symbol).maybeSingle();
+  if (error) throw new Error(`ibkr_summaries: ${error.message}`);
+  return data && { price: String(data.price), news: String(data.news), earnings: String(data.earnings), at: ts(data.generated_at) };
 }

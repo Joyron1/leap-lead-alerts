@@ -7,7 +7,7 @@ export type Position = {
 };
 export type Account = {
   base: string; cash: number | null; navReported: number | null; reportDate: string | null;
-  syncedAt: number | null; syncError: string | null; quoteError: string | null;
+  syncedAt: number | null; syncError: string | null; quoteError: string | null; summaryError?: string | null;
 };
 export type Holding = Position & {
   price: number;               // latest quote, or IBKR's closing price when there is no quote

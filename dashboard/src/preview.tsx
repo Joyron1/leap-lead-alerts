@@ -91,7 +91,10 @@ function Preview() {
           <div className="segmented world"><button className="seg">Snap Loans</button><button className="seg active">התיק</button></div>
           <span className="spacer" /><button className="icon-btn menu-btn">⚙</button></header>
         <p className="alert alert-info" style={{ margin: "12px 0" }}>תצוגה מקדימה של התיק עם נתונים סינתטיים בלבד.</p>
-        {page === "stock" ? <Stock holding={nvda} account={ACCOUNT} onBack={() => {}} load={fakeChart} loadInfo={async () => ({
+        {page === "stock" ? <Stock holding={nvda} account={ACCOUNT} onBack={() => {}} load={fakeChart} loadSummary={async () => ({ at: Date.now() - 9 * 3600e3,
+          price: "דוגמה סינתטית: ביום המסחר האחרון ירדה המניה ב-2.0% ל-$171.40. בחודש האחרון היא עלתה ב-6.3%, והיא נמצאת כ-19% מתחת לשיא 52 השבועות.",
+          news: "דוגמה סינתטית: החברה דיווחה על הכנסות שיא ממרכזי נתונים. במקביל נבחנים כללי הייצוא החדשים והשפעתם על האספקה.",
+          earnings: "דוגמה סינתטית: הדוח הבא צפוי בעוד כשבעה שבועות, אחרי סגירת המסחר. התחזית לרווח למניה היא $1.42." })} loadInfo={async () => ({
           profile: { name: "NVIDIA Corporation", industry: "Semiconductors", exchange: "NASDAQ NMS - GLOBAL MARKET", country: "US", ipo: "1999-01-22", marketCap: 4.18e12 },
           metrics: { pe: 38.2, eps: 4.49, beta: 1.93, dividendYield: 0.02, revenueGrowth: 61.4, netMargin: 55.8 },
           analysts: { period: addDays(todayPT(), -2), strongBuy: 21, buy: 37, hold: 11, sell: 1, strongSell: 1 },

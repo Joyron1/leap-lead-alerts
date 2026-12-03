@@ -574,6 +574,9 @@ tr.row-link:hover td { background: var(--series-wash); }
 .an-buy { background: var(--good); } .an-hold { background: var(--c4); } .an-sell { background: var(--bad); }
 .an-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
 .an-legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 6px; }
+.brief { margin: 0 0 12px; display: grid; gap: 14px; }
+.brief dt { font-size: 12.5px; font-weight: 600; color: var(--series); }
+.brief dd { margin: 3px 0 0; line-height: 1.65; overflow-wrap: anywhere; }
 .news { list-style: none; margin: 0; padding: 0; }
 .news li { padding: 10px 0; border-top: 1px solid var(--grid); }
 .news li:first-child { border-top: 0; padding-top: 2px; }
