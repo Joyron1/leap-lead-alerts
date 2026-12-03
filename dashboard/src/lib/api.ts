@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import { normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./data";
+import type { Account, Position } from "./portfolio";
 
 // PostgREST caps a response at 1000 rows, so page through. What comes back is decided by the
 // RLS policies (signed-in, allow-listed, confirmed user) — nothing here widens access.
@@ -47,4 +48,31 @@ export async function fetchStats(): Promise<StatRow[]> {
   const raw = await fetchAll<{ day: string; leads: number; accepted: number; earnings: number | string }>(
     "leap_daily_stats", "day,leads,accepted,earnings", "day");
   return raw.map((r) => ({ day: r.day, leads: r.leads, accepted: r.accepted, earnings: Number(r.earnings) || 0 }));
+}
+
+// ---------- IBKR portfolio (admins only: RLS returns zero rows to anyone else) ----------
+const n = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+const ts = (v: unknown): number | null => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null);
+
+export async function fetchPortfolio(): Promise<{ positions: Position[]; account: Account | null }> {
+  const [pos, acc] = await Promise.all([
+    supabase.from("ibkr_positions").select("conid,symbol,description,asset_class,currency,quantity,multiplier,cost_basis,close_price,fx_to_base,last_price,prev_close,quote_at"),
+    supabase.from("ibkr_account").select("base_currency,cash,nav_reported,report_date,synced_at,sync_error,quote_error").maybeSingle(),
+  ]);
+  if (pos.error) throw new Error(`ibkr_positions: ${pos.error.message}`);
+  if (acc.error) throw new Error(`ibkr_account: ${acc.error.message}`);
+  const positions = ((pos.data ?? []) as Record<string, unknown>[]).map((r) => ({
+    conid: String(r.conid), symbol: String(r.symbol), description: String(r.description ?? ""), assetClass: String(r.asset_class ?? ""),
+    currency: String(r.currency ?? "USD"), quantity: n(r.quantity) ?? 0, multiplier: n(r.multiplier) ?? 1,
+    costBasis: n(r.cost_basis), closePrice: n(r.close_price), fxToBase: n(r.fx_to_base) ?? 1,
+    lastPrice: n(r.last_price), prevClose: n(r.prev_close), quoteAt: ts(r.quote_at),
+  }));
+  const a = acc.data as Record<string, unknown> | null;
+  return {
+    positions,
+    account: a && {
+      base: String(a.base_currency ?? "USD"), cash: n(a.cash), navReported: n(a.nav_reported), reportDate: (a.report_date as string) ?? null,
+      syncedAt: ts(a.synced_at), syncError: (a.sync_error as string) ?? null, quoteError: (a.quote_error as string) ?? null,
+    },
+  };
 }

@@ -2,6 +2,8 @@
 import { buildDaily, cashBox, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
 import { fireMarks, money, moneyScale, moneyShort, niceTicks, setDisplayCurrency } from "./src/lib/format";
 import { aggregate, concentration, dayRecords, heatmap, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
+import { portfolio, type Position } from "./src/lib/portfolio";
+import { flexDate, parseFlexReply, parseFlexStatement, quoteSymbol } from "../supabase/functions/_shared/flex";
 import { addDays, leapClock, pacificDay, pacificMidnight, resolveRange } from "./src/lib/time";
 
 let failed = 0;
@@ -103,6 +105,47 @@ const recDays = [
 const rec = dayRecords(recDays, "2026-01-05")!;
 eq("records: best / worst (with leads) / most leads / zero days", [rec.best.day, rec.worst.day, rec.mostLeads.day, rec.zeroDays, rec.activeDays, rec.avg], ["2026-01-04", "2026-01-03", "2026-01-03", 1, 3, 16]);
 eq("records: nothing finished yet", dayRecords(recDays.slice(4), "2026-01-05"), null);
+
+// --- IBKR portfolio ---
+const FLEX = `<FlexQueryResponse queryName="dash" type="AF"><FlexStatements count="1">
+<FlexStatement accountId="U0000000" fromDate="20261202" toDate="20261202" period="LastBusinessDay" whenGenerated="20261203;021455">
+<AccountInformation accountId="U0000000" currency="USD" />
+<EquitySummaryInBase><EquitySummaryByReportDateInBase accountId="U0000000" reportDate="20261201" cash="900" total="5000" />
+<EquitySummaryByReportDateInBase accountId="U0000000" reportDate="20261202" cash="1,000.50" stock="4100" total="5100.5" /></EquitySummaryInBase>
+<OpenPositions>
+<OpenPosition accountId="U0000000" currency="USD" fxRateToBase="1" assetCategory="STK" symbol="AAPL" description="APPLE INC" conid="265598" multiplier="1" reportDate="20261202" position="10" markPrice="350" positionValue="3500" costBasisPrice="300" costBasisMoney="3000" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000000" currency="USD" fxRateToBase="1" assetCategory="STK" symbol="AAPL" description="APPLE INC" conid="265598" multiplier="1" reportDate="20261202" position="4" markPrice="350" costBasisMoney="1100" levelOfDetail="LOT" />
+<OpenPosition accountId="U0000000" currency="USD" fxRateToBase="1" assetCategory="STK" symbol="BRK B" description="BERKSHIRE HATHAWAY INC-CL B &amp; CO" conid="72063691" multiplier="1" reportDate="20261202" position="1" markPrice="490" costBasisMoney="400" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000000" currency="EUR" fxRateToBase="1.1" assetCategory="STK" symbol="SAP" description="SAP SE" conid="14204" multiplier="1" reportDate="20261202" position="2" markPrice="50" costBasisMoney="120" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000000" currency="USD" fxRateToBase="1" assetCategory="OPT" symbol="AAPL  270115C00400000" description="AAPL 15JAN27 400 C" conid="9" multiplier="100" reportDate="20261202" position="-1" markPrice="2.5" costBasisMoney="-300" levelOfDetail="SUMMARY" />
+</OpenPositions></FlexStatement></FlexStatements></FlexQueryResponse>`;
+const fx = parseFlexStatement(FLEX);
+eq("flex: lot rows are skipped, one row per instrument", fx.positions.map((p) => [p.symbol, p.quantity, p.cost_basis, p.close_price]),
+  [["AAPL", 10, 3000, 350], ["AAPL  270115C00400000", -1, -300, 2.5], ["BRK B", 1, 400, 490], ["SAP", 2, 120, 50]]);
+eq("flex: cash / nav / date come from the last day of the NAV section", [fx.cash, fx.nav, fx.report_date, fx.base_currency, fx.hasPositionsSection], [1000.5, 5100.5, "2026-12-02", "USD", true]);
+eq("flex: entities in descriptions are decoded", fx.positions[2].description, "BERKSHIRE HATHAWAY INC-CL B & CO");
+eq("flex: a query without Open Positions is not an empty portfolio", parseFlexStatement("<FlexQueryResponse><FlexStatements><FlexStatement toDate=\"20261202\"/></FlexStatements></FlexQueryResponse>").hasPositionsSection, false);
+eq("flex: an empty Open Positions section is an empty portfolio", [parseFlexStatement("<FlexQueryResponse><OpenPositions/></FlexQueryResponse>").hasPositionsSection, parseFlexStatement("<FlexQueryResponse><OpenPositions/></FlexQueryResponse>").positions.length], [true, 0]);
+eq("flex: SendRequest replies", [
+  parseFlexReply("<FlexStatementResponse timestamp='x'><Status>Success</Status><ReferenceCode>123</ReferenceCode><Url>https://gdcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement</Url></FlexStatementResponse>")?.reference,
+  parseFlexReply("<FlexStatementResponse timestamp='x'><Status>Warn</Status><ErrorCode>1019</ErrorCode><ErrorMessage>Statement generation in progress. Please try again shortly.</ErrorMessage></FlexStatementResponse>")?.code,
+  parseFlexReply(FLEX)], ["123", "1019", null]);
+eq("flex dates", [flexDate("20261202"), flexDate("2026-12-02;101500"), flexDate("")], ["2026-12-02", "2026-12-02", null]);
+eq("quote symbols: US stocks only, class shares with a dash", fx.positions.map(quoteSymbol), ["AAPL", null, "BRK-B", null]);
+
+const toPos = (p: (typeof fx.positions)[number], last: number | null, prev: number | null): Position => ({
+  conid: p.conid, symbol: p.symbol, description: p.description, assetClass: p.asset_class, currency: p.currency, quantity: p.quantity,
+  multiplier: p.multiplier, costBasis: p.cost_basis, closePrice: p.close_price, fxToBase: p.fx_to_base, lastPrice: last, prevClose: prev, quoteAt: last ? 1000 : null,
+});
+const pfo = portfolio([toPos(fx.positions[0], 360, 350), toPos(fx.positions[1], null, null), toPos(fx.positions[2], 500, 490), toPos(fx.positions[3], null, null)],
+  { base: "USD", cash: 1000.5, navReported: 5100.5, reportDate: "2026-12-02", syncedAt: 1, syncError: null, quoteError: null });
+const r2 = (x: number | null) => (x === null ? null : Math.round(x * 100) / 100);
+eq("portfolio: quoted rows use the live price, the rest the IBKR close, in base currency", pfo.holdings.map((h) => [h.symbol, r2(h.value), h.quoted]),
+  [["AAPL", 3600, true], ["BRK B", 500, true], ["AAPL  270115C00400000", -250, false], ["SAP", 110, false]]);
+eq("portfolio: totals", [r2(pfo.invested), r2(pfo.total), r2(pfo.dayChange), r2(pfo.pnl), pfo.unquoted, pfo.quoteAt], [3960, 4960.5, 110, 728, 2, 1000]);
+eq("portfolio: day % is against yesterday's total", r2((pfo.dayPct ?? 0) * 100), r2((110 / 4850.5) * 100));
+eq("portfolio: a short option's profit is positive when its price fell", r2(pfo.holdings[2].pnl), 50);
+eq("portfolio: no quotes at all means the day change is unknown, not zero", portfolio([toPos(fx.positions[3], null, null)], null).dayChange, null);
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 if (failed) throw new Error(`${failed} self-test check(s) failed`);

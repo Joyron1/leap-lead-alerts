@@ -10,6 +10,8 @@ import { Overview } from "./pages/Overview";
 import { Cash } from "./pages/Cash";
 import { Sites } from "./pages/Sites";
 import { Leads } from "./pages/Leads";
+import { Portfolio } from "./pages/Portfolio";
+import type { Account, Position } from "./lib/portfolio";
 import { LeapClock } from "./components/LeapClock";
 import { setDisplayCurrency } from "./lib/format";
 import type { Withdrawal } from "./lib/data";
@@ -20,6 +22,18 @@ const WITHDRAWALS: Withdrawal[] = [
   { id: 2, on: addDays(todayPT(), -40), amount: 520.5, note: "משיכה חודשית", createdBy: "admin@example.com" },
   { id: 1, on: addDays(todayPT(), -75), amount: 300, note: "", createdBy: "partner@example.com" },
 ];
+
+// Synthetic holdings for the portfolio preview (invented quantities and prices).
+const pos = (symbol: string, description: string, quantity: number, cost: number, last: number | null, prev: number, mins = 1): Position => ({
+  conid: symbol, symbol, description, assetClass: "STK", currency: "USD", quantity, multiplier: 1, costBasis: cost * quantity,
+  closePrice: prev, fxToBase: 1, lastPrice: last, prevClose: prev, quoteAt: last === null ? null : Date.now() - mins * 60e3,
+});
+const POSITIONS: Position[] = [
+  pos("VOO", "VANGUARD S&P 500 ETF", 42, 512.4, 598.12, 594.3), pos("NVDA", "NVIDIA CORP", 60, 118.75, 171.4, 174.92),
+  pos("MSFT", "MICROSOFT CORP", 18, 402.1, 468.55, 465.2), pos("BRK B", "BERKSHIRE HATHAWAY INC-CL B", 25, 441, 492.3, 490.85),
+  pos("PLTR", "PALANTIR TECHNOLOGIES INC-A", 120, 96.4, 88.15, 90.02), pos("TEVA", "TEVA PHARMACEUTICAL-SP ADR", 300, 17.2, null, 21.34),
+];
+const ACCOUNT: Account = { base: "USD", cash: 4312.77, navReported: null, reportDate: addDays(todayPT(), -1), syncedAt: Date.now() - 6 * 3600e3, syncError: null, quoteError: null };
 
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -61,6 +75,16 @@ function Preview() {
   const page = new URLSearchParams(location.search).get("page");
   // ?cur=ils previews the shekel display with a fixed example rate.
   setDisplayCurrency(new URLSearchParams(location.search).get("cur") === "ils" ? "ILS" : "USD", 3.31);
+  if (page === "portfolio" || page === "portfolio-empty") {
+    return (
+      <div className="app">
+        <header className="topbar"><div className="brand">Snap Loans</div>
+          <nav className="tabs" style={{ "--tab-count": 6 } as React.CSSProperties}>{["סקירה", "ניתוח", "אתרים", "לידים", "קופה", "תיק"].map((t, i) => <button key={t} className={i === 5 ? "tab active" : "tab"}>{t}</button>)}</nav></header>
+        <p className="alert alert-info" style={{ margin: "12px 0" }}>תצוגה מקדימה של התיק עם נתונים סינתטיים בלבד.</p>
+        {page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} /> : <Portfolio positions={[]} account={null} />}
+      </div>
+    );
+  }
   if (page === "cash" || page === "cash-viewer") {
     return (
       <div className="app">

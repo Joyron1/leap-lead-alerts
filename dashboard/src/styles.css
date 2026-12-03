@@ -328,7 +328,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
   .topbar { gap: 10px; padding: calc(10px + env(safe-area-inset-top, 0px)) 0 10px; flex-wrap: wrap; }
   /* the five sections become a thumb-reachable bar at the bottom of the screen */
   .tabs {
-    position: fixed; inset: auto 0 0 0; z-index: 40; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px;
+    position: fixed; inset: auto 0 0 0; z-index: 40; display: grid; grid-template-columns: repeat(var(--tab-count, 5), minmax(0, 1fr)); gap: 2px;
     background: var(--surface); border-top: 1px solid var(--border);
     padding: 8px max(6px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
   }
@@ -478,3 +478,32 @@ button, input, select { border-radius: 12px; }
   .tile-hero .tile-value { font-size: clamp(32px, 11.5vw, 46px); }
   .tabs { border-top-color: transparent; }
 }
+
+/* ---------- IBKR portfolio ---------- */
+.pf.up, .chip-soft.day.up { color: var(--good); }
+.pf.down, .chip-soft.day.down { color: var(--bad); }
+.chip-soft.day.down { background: rgba(255, 138, 138, .13); }
+.chip-soft.day { unicode-bidi: plaintext; }
+.pf-status { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 8px; }
+.pf-status .live { color: var(--muted); }
+.pf-status .live.live-live { color: var(--good); }
+table.holdings td { vertical-align: middle; }
+.pf-name { white-space: normal; text-align: right; }
+.pf-name strong { display: block; font-size: 14px; }
+.pf-name small { display: block; color: var(--muted); font-size: 11.5px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.holdings td small { color: inherit; opacity: .8; font-size: 11.5px; }
+@media (max-width: 860px) {
+  /* phone: security · price · today · value */
+  table.holdings th:nth-child(2), table.holdings td:nth-child(2), table.holdings th:nth-child(6), table.holdings td:nth-child(6),
+  table.holdings th:nth-child(7), table.holdings td:nth-child(7) { display: none; }
+  .pf-name small { max-width: 110px; }
+}
+@media (max-width: 380px) {
+  .tabs .tab { font-size: 11.5px; }
+  .pf-name small { max-width: 84px; }
+}
+@media (max-width: 340px) {
+  table.holdings th:nth-child(3), table.holdings td:nth-child(3) { display: none; }
+}
+
+table.holdings th:not(:first-child) { text-align: left; }

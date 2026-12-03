@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { configError, supabase } from "./lib/supabase";
 import { buildDaily, leadsCoverageFrom, normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./lib/data";
-import { fetchLeads, fetchStats, fetchWithdrawals } from "./lib/api";
+import { fetchLeads, fetchPortfolio, fetchStats, fetchWithdrawals } from "./lib/api";
+import type { Account, Position } from "./lib/portfolio";
 import { chime, loadKaching, notificationsSupported, subscribeLive, systemNotify, unlockAudio, type LiveStatus } from "./lib/live";
 import { disablePush, enablePush, pushState, pushSupported, refreshPush, sendTestPush, type PushState } from "./lib/push";
 import { fireMarks, money, setDisplayCurrency, type Currency } from "./lib/format";
@@ -16,16 +17,19 @@ import { Sites } from "./pages/Sites";
 import { Leads } from "./pages/Leads";
 import { Cash } from "./pages/Cash";
 import { Analytics } from "./pages/Analytics";
+import { Portfolio } from "./pages/Portfolio";
 
-type Tab = "overview" | "analytics" | "sites" | "leads" | "cash";
+type Tab = "overview" | "analytics" | "sites" | "leads" | "cash" | "portfolio";
 export type Role = "admin" | "viewer";
-const TABS: { key: Tab; label: string }[] = [
+const TABS: { key: Tab; label: string; adminOnly?: boolean }[] = [
   { key: "overview", label: "סקירה" },
   { key: "analytics", label: "ניתוח" },
   { key: "sites", label: "אתרים" },
   { key: "leads", label: "לידים" },
   { key: "cash", label: "קופה" },
+  { key: "portfolio", label: "תיק", adminOnly: true },   // the owners' IBKR portfolio
 ];
+const PORTFOLIO_MS = 60_000;     // prices change every 2 minutes at most; only polled while the page is open
 const REFRESH_MS = 120_000;      // safety net under the realtime stream
 const CATCH_UP_MS = 15 * 60e3;   // a poll that finds a lead finalized this recently still announces it
 const TOAST_MS = 15_000;
@@ -74,7 +78,11 @@ export function App() {
 }
 
 function Dashboard({ email, role }: { email: string; role: Role }) {
-  const [tab, setTab] = useState<Tab>(() => (store.get("tab") as Tab) || "overview");
+  const tabs = TABS.filter((t) => !t.adminOnly || role === "admin");
+  const [savedTab, setTab] = useState<Tab>(() => (store.get("tab") as Tab) || "overview");
+  const tab = tabs.some((t) => t.key === savedTab) ? savedTab : "overview";
+  const [pf, setPf] = useState<{ positions: Position[]; account: Account | null } | null>(null);
+  const [pfError, setPfError] = useState<string | null>(null);
   const [rangeKey, setRangeKey] = useState<RangeKey>(() => (store.get("range") as RangeKey) || "30d");
   const [site, setSite] = useState("");
   const [leads, setLeads] = useState<Lead[] | null>(null);
@@ -175,6 +183,20 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     return () => { clearInterval(t); clearInterval(clock); };
   }, [load]);
 
+  // IBKR portfolio: admins only, and only while its page is on screen.
+  useEffect(() => {
+    if (role !== "admin" || tab !== "portfolio") return;
+    let on = true;
+    const go = () => fetchPortfolio()
+      .then((p) => { if (on) { setPf(p); setPfError(null); } })
+      .catch((e) => { if (on) setPfError(String((e as Error)?.message ?? e)); });
+    go();
+    const t = setInterval(() => { if (!document.hidden) go(); }, PORTFOLIO_MS);
+    const onVis = () => { if (!document.hidden) go(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { on = false; clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, [role, tab]);
+
   const reloadWithdrawals = useCallback(async () => { setWithdrawals(await fetchWithdrawals()); }, []);
 
   const onLead = useCallback((raw: RawLead) => {
@@ -254,8 +276,8 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     <div className="app">
       <header className="topbar">
         <div className="brand">Snap Loans</div>
-        <nav className="tabs" role="tablist">
-          {TABS.map((t) => (
+        <nav className="tabs" role="tablist" style={{ "--tab-count": tabs.length } as CSSProperties}>
+          {tabs.map((t) => (
             <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "tab active" : "tab"} onClick={() => setTab(t.key)}>{t.label}</button>
           ))}
         </nav>
@@ -296,7 +318,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
         </div>
       </header>
 
-      <div className="rangebar" role="radiogroup" aria-label="טווח תאריכים" hidden={tab === "cash"}>
+      <div className="rangebar" role="radiogroup" aria-label="טווח תאריכים" hidden={tab === "cash" || tab === "portfolio"}>
         {RANGES.map((r) => (
           <button key={r.key} role="radio" aria-checked={rangeKey === r.key} className={rangeKey === r.key ? "seg active" : "seg"} onClick={() => setRangeKey(r.key)}>{r.label}</button>
         ))}
@@ -310,6 +332,8 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
         {tab === "analytics" && <Analytics leads={leads} days={days} cover={cover} range={range} />}
         {tab === "sites" && <Sites leads={leads} cover={cover} range={range} today={today} onSite={openSite} />}
         {tab === "leads" && <Leads leads={leads} cover={cover} range={range} site={site} setSite={setSite} />}
+        {tab === "portfolio" && (pf ? <Portfolio positions={pf.positions} account={pf.account} />
+          : <div className="card"><p className={pfError ? "field-msg bad" : "muted"}>{pfError ? `⚠ טעינת התיק נכשלה: ${pfError}` : "טוען את התיק…"}</p></div>)}
         {tab === "cash" && <Cash days={days} withdrawals={withdrawals} onChanged={reloadWithdrawals} canEdit={role === "admin"} />}
       </main>
 

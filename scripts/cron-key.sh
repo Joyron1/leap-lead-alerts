@@ -3,5 +3,5 @@
 # or run the SQL in the Supabase SQL editor:  select value from public.app_secrets where key = 'cron_key';
 set -euo pipefail
 cd "$(dirname "$0")/.."
-supabase db query "select value from public.app_secrets where key = 'cron_key';" 2>/dev/null || \
+supabase db query --linked "select value from public.app_secrets where key = 'cron_key';" 2>/dev/null || \
   echo "Run in the SQL editor: select value from public.app_secrets where key = 'cron_key';"
