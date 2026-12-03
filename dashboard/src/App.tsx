@@ -3,7 +3,7 @@ import type { Session } from "@supabase/supabase-js";
 import { configError, supabase } from "./lib/supabase";
 import { buildDaily, leadsCoverageFrom, normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./lib/data";
 import { fetchLeads, fetchPortfolio, fetchStats, fetchWithdrawals } from "./lib/api";
-import type { Account, Position } from "./lib/portfolio";
+import { portfolio, type Account, type Position } from "./lib/portfolio";
 import { chime, loadKaching, notificationsSupported, subscribeLive, systemNotify, unlockAudio, type LiveStatus } from "./lib/live";
 import { disablePush, enablePush, pushState, pushSupported, refreshPush, sendTestPush, type PushState } from "./lib/push";
 import { fireMarks, money, setDisplayCurrency, type Currency } from "./lib/format";
@@ -18,16 +18,17 @@ import { Leads } from "./pages/Leads";
 import { Cash } from "./pages/Cash";
 import { Analytics } from "./pages/Analytics";
 import { Portfolio } from "./pages/Portfolio";
+import { Stock } from "./pages/Stock";
 
-type Tab = "overview" | "analytics" | "sites" | "leads" | "cash" | "portfolio";
+type Tab = "overview" | "analytics" | "sites" | "leads" | "cash";
+type World = "snap" | "portfolio";   // the lead business, or the owners' IBKR portfolio (admins only)
 export type Role = "admin" | "viewer";
-const TABS: { key: Tab; label: string; adminOnly?: boolean }[] = [
+const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "סקירה" },
   { key: "analytics", label: "ניתוח" },
   { key: "sites", label: "אתרים" },
   { key: "leads", label: "לידים" },
   { key: "cash", label: "קופה" },
-  { key: "portfolio", label: "תיק", adminOnly: true },   // the owners' IBKR portfolio
 ];
 const PORTFOLIO_MS = 60_000;     // prices change every 2 minutes at most; only polled while the page is open
 const REFRESH_MS = 120_000;      // safety net under the realtime stream
@@ -78,9 +79,11 @@ export function App() {
 }
 
 function Dashboard({ email, role }: { email: string; role: Role }) {
-  const tabs = TABS.filter((t) => !t.adminOnly || role === "admin");
   const [savedTab, setTab] = useState<Tab>(() => (store.get("tab") as Tab) || "overview");
-  const tab = tabs.some((t) => t.key === savedTab) ? savedTab : "overview";
+  const tab = TABS.some((t) => t.key === savedTab) ? savedTab : "overview";
+  const [savedWorld, setWorld] = useState<World>(() => (store.get("world") === "portfolio" ? "portfolio" : "snap"));
+  const world: World = role === "admin" ? savedWorld : "snap";
+  const [stock, setStock] = useState<string | null>(null);   // conid of the holding whose page is open
   const [pf, setPf] = useState<{ positions: Position[]; account: Account | null } | null>(null);
   const [pfError, setPfError] = useState<string | null>(null);
   const [rangeKey, setRangeKey] = useState<RangeKey>(() => (store.get("range") as RangeKey) || "30d");
@@ -185,7 +188,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
 
   // IBKR portfolio: admins only, and only while its page is on screen.
   useEffect(() => {
-    if (role !== "admin" || tab !== "portfolio") return;
+    if (world !== "portfolio") return;
     let on = true;
     const go = () => fetchPortfolio()
       .then((p) => { if (on) { setPf(p); setPfError(null); } })
@@ -195,7 +198,9 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     const onVis = () => { if (!document.hidden) go(); };
     document.addEventListener("visibilitychange", onVis);
     return () => { on = false; clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
-  }, [role, tab]);
+  }, [world]);
+  useEffect(() => store.set("world", savedWorld), [savedWorld]);
+  useEffect(() => { window.scrollTo(0, 0); }, [stock, world]);
 
   const reloadWithdrawals = useCallback(async () => { setWithdrawals(await fetchWithdrawals()); }, []);
 
@@ -275,17 +280,22 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">Snap Loans</div>
-        <nav className="tabs" role="tablist" style={{ "--tab-count": tabs.length } as CSSProperties}>
-          {tabs.map((t) => (
+        {role === "admin" ? (
+          <div className="segmented world" role="radiogroup" aria-label="מעבר בין Snap Loans לתיק ההשקעות">
+            <button role="radio" aria-checked={world === "snap"} className={world === "snap" ? "seg active" : "seg"} onClick={() => setWorld("snap")}>Snap Loans</button>
+            <button role="radio" aria-checked={world === "portfolio"} className={world === "portfolio" ? "seg active" : "seg"} onClick={() => { setWorld("portfolio"); setStock(null); }}>התיק</button>
+          </div>
+        ) : <div className="brand">Snap Loans</div>}
+        <nav className="tabs" role="tablist" hidden={world !== "snap"} style={{ "--tab-count": TABS.length } as CSSProperties}>
+          {TABS.map((t) => (
             <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "tab active" : "tab"} onClick={() => setTab(t.key)}>{t.label}</button>
           ))}
         </nav>
         <span className="spacer" />
-        <span className={`live live-${live}`} title={live === "live" ? "לידים חדשים מופיעים כאן מיד" : "הנתונים עדיין מתרעננים כל 2 דקות"}>
+        {world === "snap" && <span className={`live live-${live}`} title={live === "live" ? "לידים חדשים מופיעים כאן מיד" : "הנתונים עדיין מתרעננים כל 2 דקות"}>
           <span aria-hidden>●</span> {live === "live" ? "חי" : live === "connecting" ? "מתחבר…" : "לא מחובר"}
-        </span>
-        <LeapClock />
+        </span>}
+        {world === "snap" && <LeapClock />}
         <button className="icon-btn menu-btn" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label="הגדרות ופעולות">{menu ? "✕" : "⚙"}</button>
         <div className={menu ? "tools open" : "tools"}>
         <div className="segmented" role="radiogroup" aria-label="מטבע תצוגה">
@@ -318,7 +328,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
         </div>
       </header>
 
-      <div className="rangebar" role="radiogroup" aria-label="טווח תאריכים" hidden={tab === "cash" || tab === "portfolio"}>
+      <div className="rangebar" role="radiogroup" aria-label="טווח תאריכים" hidden={tab === "cash" || world !== "snap"}>
         {RANGES.map((r) => (
           <button key={r.key} role="radio" aria-checked={rangeKey === r.key} className={rangeKey === r.key ? "seg active" : "seg"} onClick={() => setRangeKey(r.key)}>{r.label}</button>
         ))}
@@ -328,16 +338,23 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
       {error && <div className="alert alert-error">⚠ הרענון האחרון נכשל: {error}. מוצגים הנתונים מ{relativeHe(loadedAt)}.</div>}
 
       <main>
+        {world === "portfolio" && (!pf
+          ? <div className="card"><p className={pfError ? "field-msg bad" : "muted"}>{pfError ? `⚠ טעינת התיק נכשלה: ${pfError}` : "טוען את התיק…"}</p></div>
+          : (() => {
+            const open = stock ? portfolio(pf.positions, pf.account).holdings.find((h) => h.conid === stock) : undefined;
+            return open ? <Stock holding={open} account={pf.account} onBack={() => setStock(null)} />
+              : <Portfolio positions={pf.positions} account={pf.account} onOpen={setStock} />;
+          })())}
+        {world === "snap" && <>
         {tab === "overview" && <Overview leads={leads} days={days} cover={cover} range={range} onSite={openSite} withdrawals={withdrawals} />}
         {tab === "analytics" && <Analytics leads={leads} days={days} cover={cover} range={range} />}
         {tab === "sites" && <Sites leads={leads} cover={cover} range={range} today={today} onSite={openSite} />}
         {tab === "leads" && <Leads leads={leads} cover={cover} range={range} site={site} setSite={setSite} />}
-        {tab === "portfolio" && (pf ? <Portfolio positions={pf.positions} account={pf.account} />
-          : <div className="card"><p className={pfError ? "field-msg bad" : "muted"}>{pfError ? `⚠ טעינת התיק נכשלה: ${pfError}` : "טוען את התיק…"}</p></div>)}
         {tab === "cash" && <Cash days={days} withdrawals={withdrawals} onChanged={reloadWithdrawals} canEdit={role === "admin"} />}
+        </>}
       </main>
 
-      <footer className="muted small">
+      <footer className="muted small" hidden={world !== "snap"}>
         ימים לפי שעון Leap (קליפורניה), שעות בשעון ישראל. סיכומים יומיים מ-{longDay(firstDay)}, פירוט לכל ליד מ-{longDay(cover)}.
       </footer>
 

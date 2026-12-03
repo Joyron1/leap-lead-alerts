@@ -11,6 +11,8 @@ import { Cash } from "./pages/Cash";
 import { Sites } from "./pages/Sites";
 import { Leads } from "./pages/Leads";
 import { Portfolio } from "./pages/Portfolio";
+import { Stock } from "./pages/Stock";
+import { portfolio } from "./lib/portfolio";
 import type { Account, Position } from "./lib/portfolio";
 import { LeapClock } from "./components/LeapClock";
 import { setDisplayCurrency } from "./lib/format";
@@ -75,13 +77,22 @@ function Preview() {
   const page = new URLSearchParams(location.search).get("page");
   // ?cur=ils previews the shekel display with a fixed example rate.
   setDisplayCurrency(new URLSearchParams(location.search).get("cur") === "ils" ? "ILS" : "USD", 3.31);
-  if (page === "portfolio" || page === "portfolio-empty") {
+  if (page === "portfolio" || page === "portfolio-empty" || page === "stock") {
+    const nvda = portfolio(POSITIONS, ACCOUNT).holdings.find((h) => h.symbol === "NVDA")!;
+    // A synthetic random walk ending at the holding's price, so the stock page can be checked offline.
+    const fakeChart = async () => {
+      let v = 120; const pts = Array.from({ length: 250 }, (_, i) => ({ t: Date.now() - (250 - i) * 86400e3, c: (v = Math.max(60, v + (rnd() - 0.46) * 5)) }));
+      const k = 171.4 / pts[pts.length - 1].c;
+      return { points: pts.map((p) => ({ t: p.t, c: p.c * k })), meta: { name: "NVIDIA Corporation", currency: "USD", price: 171.4, prevClose: 174.92, dayHigh: 175.3, dayLow: 170.05, high52: 212.19, low52: 86.62, volume: 143_200_000 } };
+    };
     return (
       <div className="app">
-        <header className="topbar"><div className="brand">Snap Loans</div>
-          <nav className="tabs" style={{ "--tab-count": 6 } as React.CSSProperties}>{["סקירה", "ניתוח", "אתרים", "לידים", "קופה", "תיק"].map((t, i) => <button key={t} className={i === 5 ? "tab active" : "tab"}>{t}</button>)}</nav></header>
+        <header className="topbar">
+          <div className="segmented world"><button className="seg">Snap Loans</button><button className="seg active">התיק</button></div>
+          <span className="spacer" /><button className="icon-btn menu-btn">⚙</button></header>
         <p className="alert alert-info" style={{ margin: "12px 0" }}>תצוגה מקדימה של התיק עם נתונים סינתטיים בלבד.</p>
-        {page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} /> : <Portfolio positions={[]} account={null} />}
+        {page === "stock" ? <Stock holding={nvda} account={ACCOUNT} onBack={() => {}} load={fakeChart} />
+          : page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} onOpen={() => {}} /> : <Portfolio positions={[]} account={null} />}
       </div>
     );
   }
@@ -95,7 +106,7 @@ function Preview() {
   }
   return (
     <div className="app">
-      <header className="topbar"><div className="brand">Snap Loans</div>
+      <header className="topbar"><div className="segmented world"><button className="seg active">Snap Loans</button><button className="seg">התיק</button></div>
         <nav className="tabs">{["סקירה", "ניתוח", "אתרים", "לידים", "קופה"].map((t, i) => <button key={t} className={i === 0 ? "tab active" : "tab"}>{t}</button>)}</nav>
         <span className="spacer" /><span className="live live-live"><span aria-hidden>●</span> חי</span><LeapClock />
         <button className="icon-btn menu-btn">⚙</button>

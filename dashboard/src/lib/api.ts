@@ -76,3 +76,16 @@ export async function fetchPortfolio(): Promise<{ positions: Position[]; account
     },
   };
 }
+
+export type StockChart = {
+  points: { t: number; c: number }[];
+  meta: { name: string; currency: string; price: number | null; prevClose: number | null; dayHigh: number | null; dayLow: number | null;
+    high52: number | null; low52: number | null; volume: number | null };
+};
+// Price history for one held instrument, through the ibkr-sync function (admins only; it checks the caller's JWT).
+export async function fetchStockChart(symbol: string, range: string): Promise<StockChart> {
+  const { data, error } = await supabase.functions.invoke("ibkr-sync", { body: { chart: symbol, range } });
+  if (error) throw new Error(error.message);
+  if (!data?.ok) throw new Error(String(data?.error ?? "no data"));
+  return { points: data.points ?? [], meta: data.meta };
+}

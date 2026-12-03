@@ -5,6 +5,8 @@
 //                   Service. Flex is an end-of-day report, so a trade shows up the next morning.
 //  {"quotes":true}  every 2 minutes during US market hours: refresh the price of each US stock/ETF from a
 //                   public quote source, so the value in the dashboard moves during the day.
+//  {"chart":"NVDA","range":"1y"}  from the dashboard, with a signed-in ADMIN's JWT instead of the cron key:
+//                   price history of one held instrument for its page (only symbols that are in the portfolio).
 //  {"flex":true,"dry":true} / {"debug":true,"symbols":["AAPL"]}   look without writing anything.
 //
 // Nothing here can trade: the Flex token only reads reports. No account number, name or any other
@@ -24,6 +26,14 @@ const UA = "snaploans-dashboard/1.0";
 const FLEX_NOT_READY = new Set(["1009", "1018", "1019", "1021"]);   // busy / rate limited / still generating / try again
 
 const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const ORIGINS = ["https://leap-lead-alerts.vercel.app", "http://localhost:5180"];
+const cors = (origin: string | null) => ({
+  "Access-Control-Allow-Origin": origin && ORIGINS.includes(origin) ? origin : ORIGINS[0],
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  Vary: "Origin",
+});
+const CHART_RANGES: Record<string, string> = { "1d": "5m", "5d": "30m", "1mo": "1d", "6mo": "1d", "1y": "1d", "5y": "1wk" };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function getText(url: string, headers: Record<string, string> = {}): Promise<string> {
@@ -132,13 +142,59 @@ async function refreshQuotes() {
   return { positions: rows.length, quoted: wanted.length, updated, errors: errors.slice(0, 5) };
 }
 
+// Price history of one held instrument. Only symbols that are in ibkr_positions are served, so this
+// can never become a general-purpose proxy to the quote source.
+async function chartFor(symbol: string, range: string) {
+  const interval = CHART_RANGES[range];
+  if (!interval) throw new Error("unknown range");
+  const { data, error } = await supabase.from("ibkr_positions").select("symbol, asset_class, currency");
+  if (error) throw new Error(`select positions: ${error.message}`);
+  const held = ((data ?? []) as { symbol: string; asset_class: string; currency: string }[]).find((p) => p.symbol === symbol);
+  const sym = held && quoteSymbol(held);
+  if (!sym) throw new Error("no public price history for this instrument");
+  const j = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}`,
+    { "user-agent": "Mozilla/5.0" }));
+  const res = j?.chart?.result?.[0];
+  const m = res?.meta ?? {};
+  const ts: number[] = res?.timestamp ?? [];
+  const closes: (number | null)[] = res?.indicators?.quote?.[0]?.close ?? [];
+  const points = ts.map((t, i) => ({ t: t * 1000, c: closes[i] })).filter((p): p is { t: number; c: number } => typeof p.c === "number" && p.c > 0)
+    .map((p) => ({ t: p.t, c: Math.round(p.c * 10000) / 10000 }));
+  const n = (v: unknown) => (Number(v) > 0 ? Number(v) : null);
+  return {
+    symbol, range, points,
+    meta: {
+      name: String(m.longName ?? m.shortName ?? ""), currency: String(m.currency ?? "USD"), price: n(m.regularMarketPrice),
+      prevClose: n(m.chartPreviousClose ?? m.previousClose), dayHigh: n(m.regularMarketDayHigh), dayLow: n(m.regularMarketDayLow),
+      high52: n(m.fiftyTwoWeekHigh), low52: n(m.fiftyTwoWeekLow), volume: n(m.regularMarketVolume),
+    },
+  };
+}
+
 Deno.serve(async (req: Request) => {
-  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+  const origin = req.headers.get("origin");
+  const json = (o: unknown, status = 200) =>
+    new Response(JSON.stringify(o), { status, headers: { ...cors(origin), "content-type": "application/json" } });
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
+  if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string };
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const key = keyRow?.value ?? "";
-  if (!key || req.headers.get("x-cron-key") !== key) return new Response("forbidden", { status: 403 });
-  const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
-  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[] };
+  const isSystem = !!key && req.headers.get("x-cron-key") === key;
+
+  if (!isSystem) {
+    // The dashboard: a signed-in, confirmed ADMIN may read a chart. Nothing else is reachable this way.
+    const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    const { data } = token ? await supabase.auth.getUser(token) : { data: { user: null } };
+    const user = data.user;
+    if (!user?.email || !user.email_confirmed_at) return json({ error: "forbidden" }, 403);
+    const { data: row } = await supabase.from("dashboard_users").select("role").eq("email", user.email.toLowerCase()).maybeSingle();
+    if (row?.role !== "admin" || typeof body.chart !== "string") return json({ error: "forbidden" }, 403);
+  }
+  if (typeof body.chart === "string") {
+    try { return json({ ok: true, ...(await chartFor(body.chart, String(body.range ?? "1y"))) }); }
+    catch (e) { return json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 200) }, 502); }
+  }
 
   try {
     if (body.debug) {

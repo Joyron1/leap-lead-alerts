@@ -507,3 +507,62 @@ table.holdings td small { color: inherit; opacity: .8; font-size: 11.5px; }
 }
 
 table.holdings th:not(:first-child) { text-align: left; }
+
+/* ---------- world switch (Snap Loans / portfolio) + stock page ---------- */
+.segmented.world .seg { font-weight: 600; font-size: 13px; padding: 4px 12px; white-space: nowrap; }
+.tabs[hidden] { display: none !important; }
+tr.row-link { cursor: pointer; }
+tr.row-link:hover td { background: var(--series-wash); }
+.pf-name .link { min-height: 0; font-size: 14px; color: var(--ink); }
+.back { align-self: flex-start; font-weight: 600; min-height: 32px; }
+.stock-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.stock-head strong { font-size: 20px; letter-spacing: .02em; }
+.section-title { font-size: 15px; margin: 4px 2px 10px; }
+.stock-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.range-ends { display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; margin-top: 10px; }
+.range-track { position: relative; height: 6px; border-radius: 3px; background: var(--grid); margin: 10px 4px 6px; }
+.range-track i { position: absolute; top: -4px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--series); border: 2px solid var(--surface); }
+.price-chart { --pc: var(--good); transition: opacity .2s; }
+.price-chart.down { --pc: var(--bad); }
+.price-chart.dim { opacity: .5; }
+.price-read { font-size: 13px; min-height: 20px; margin-bottom: 6px; display: block; text-align: left; }
+.price-plot { position: relative; height: 240px; touch-action: pan-y; cursor: crosshair; }
+.price-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.price-line { fill: none; stroke: var(--pc); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.price-area { fill: var(--pc); opacity: .1; }
+.price-ref, .price-cost { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.price-cost { stroke: var(--c4); }
+.price-tag { position: absolute; left: 0; font-size: 11px; color: var(--muted); background: var(--surface); padding: 0 4px; border-radius: 4px; pointer-events: none; }
+.price-tag.hi { top: 0; } .price-tag.lo { bottom: 0; }
+.price-tag.cost { left: auto; right: 0; transform: translateY(-50%); color: var(--c4); direction: rtl; }
+.price-cursor { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--axis); pointer-events: none; }
+.price-point { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--pc); border: 2px solid var(--surface); pointer-events: none; }
+@media (max-width: 860px) {
+  .segmented.world { margin-inline-end: auto; }
+  .segmented.world .seg { font-size: 12.5px; padding: 4px 10px; min-height: 34px; }
+  .stock-tiles { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stock-tiles .tile-value { font-size: 19px; }
+  .stock-tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .price-plot { height: 200px; }
+  .card-head .segmented { width: 100%; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .card-head .segmented .seg { padding: 3px 0; white-space: nowrap; }
+}
+@media (max-width: 380px) {
+  .segmented.world .seg { font-size: 11.5px; padding: 4px 8px; }
+  .range-ends { font-size: 12.5px; }
+}
+.stock-tiles .tile-value, .cash-stats .tile-value { white-space: nowrap; }
+@media (max-width: 380px) {
+  .stock-tiles .tile-value { font-size: 16.5px; }
+  .card-head .segmented .seg { font-size: 10.5px; }
+}
+@media (max-width: 860px) {
+  /* with the world switch in the header there is no room for the clock caption */
+  .segmented.world ~ .leap-clock .lc-label { display: none; }
+}
+@media (max-width: 380px) {
+  .segmented.world .seg { font-size: 11px; padding: 4px 7px; }
+  .segmented.world ~ .live { font-size: 0; }
+  .segmented.world ~ .live span { font-size: 12px; }
+  .segmented.world ~ .leap-clock { padding: 4px 8px; }
+}

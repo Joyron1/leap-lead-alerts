@@ -7,13 +7,15 @@ const israelClock = (ts: number) =>
   new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ts));
 const qty = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 4 });
 
+// The $ / ₪ switch works on dollar amounts; an account in another base currency is shown as it is.
+export const moneyIn = (base: string) => (n: number) => base === "USD" ? money(n)
+  : new Intl.NumberFormat("en-US", { style: "currency", currency: base, maximumFractionDigits: 2 }).format(n).replace("-", "−");
+
 // The owners' IBKR portfolio, read-only. Holdings come from IBKR once a day; prices move during US market hours.
-export function Portfolio({ positions, account }: { positions: Position[]; account: Account | null }) {
+export function Portfolio({ positions, account, onOpen }: { positions: Position[]; account: Account | null; onOpen?: (conid: string) => void }) {
   const p = portfolio(positions, account);
   const base = account?.base ?? "USD";
-  // The $ / ₪ switch works on dollar amounts; an account in another base currency is shown as it is.
-  const cash = (n: number) => base === "USD" ? money(n)
-    : new Intl.NumberFormat("en-US", { style: "currency", currency: base, maximumFractionDigits: 2 }).format(n).replace("-", "−");
+  const cash = moneyIn(base);
   const signed = (n: number) => (n > 0 ? "+" : "") + cash(n);
   const signedPct = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + pct(Math.abs(n));
   const tone = (n: number | null) => (n === null || n === 0 ? "" : n > 0 ? " up" : " down");
@@ -73,8 +75,8 @@ export function Portfolio({ positions, account }: { positions: Position[]; accou
           </thead>
           <tbody>
             {p.holdings.map((h) => (
-              <tr key={h.conid}>
-                <td className="pf-name"><strong dir="ltr">{h.symbol}</strong><small dir="ltr">{h.description}</small></td>
+              <tr key={h.conid} className={onOpen ? "row-link" : undefined} onClick={onOpen ? () => onOpen(h.conid) : undefined}>
+                <td className="pf-name">{onOpen ? <button className="link" dir="ltr" onClick={(e) => { e.stopPropagation(); onOpen(h.conid); }} aria-label={`פתיחת העמוד של ${h.symbol}`}><strong>{h.symbol}</strong></button> : <strong dir="ltr">{h.symbol}</strong>}<small dir="ltr">{h.description}</small></td>
                 <td className="num">{qty(h.quantity)}</td>
                 <td className="num" title={h.quoted ? undefined : "מחיר הסגירה האחרון מ-IBKR (אין מחיר חי לנייר הזה)"}>{h.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{h.quoted ? "" : " *"}</td>
                 <td className={`num pf${tone(h.dayPct)}`}>{h.dayPct === null ? "—" : signedPct(h.dayPct)}</td>
@@ -90,7 +92,7 @@ export function Portfolio({ positions, account }: { positions: Position[]; accou
       </section>
 
       <p className="note small">
-        האחזקות והמזומן מגיעים מ-IBKR פעם ביום{account?.reportDate ? ` (מעודכן לסוף יום ${longDay(account.reportDate)})` : ""}, לכן קנייה או מכירה מופיעה כאן למחרת.
+        לחיצה על נייר פותחת את העמוד שלו. האחזקות והמזומן מגיעים מ-IBKR פעם ביום{account?.reportDate ? ` (מעודכן לסוף יום ${longDay(account.reportDate)})` : ""}, לכן קנייה או מכירה מופיעה כאן למחרת.
         המחירים מתעדכנים כל 2 דקות בשעות המסחר בארה״ב ממקור מחירים ציבורי, ועשויים להיות שונים מעט ממה שמוצג ב-IBKR.
         {p.unquoted > 0 && " * נייר בלי מחיר חי מוצג לפי מחיר הסגירה האחרון."}
         {" "}תצוגה בלבד, אי אפשר לבצע מכאן פעולות.

@@ -62,8 +62,10 @@ per-lead rows after ~90 days, so per-site/per-state detail only exists from the 
   distribution, EPL by requested loan amount, landing pages, and monthly leads / EPL for the whole
   history. Site and state filters cross-filter every view (each view ignores its own dimension).
 - **קופה** — balance = all-time earnings − withdrawals; admins add/delete withdrawals, viewers read.
-- **תיק** (admins only) — the owners' IBKR portfolio, read-only: total value, today's change, cash,
-  unrealized profit, and a holdings table. Holdings come once a day from IBKR (`ibkr-sync`), prices move
+- **התיק** (admins only; reached with the Snap Loans / התיק switch in the header, not a tab) — the
+  owners' IBKR portfolio, read-only: total value, today's change, cash, unrealized profit, and a holdings
+  table. A row opens that instrument's page (`pages/Stock.tsx`): price chart over 1 day to 5 years with
+  the owners' average cost marked, the position, and the day's market figures (`?page=stock` in the preview). Holdings come once a day from IBKR (`ibkr-sync`), prices move
   every 2 minutes during US market hours; the page re-reads every minute while it is open. Preview:
   `/preview.html?page=portfolio`.
 
