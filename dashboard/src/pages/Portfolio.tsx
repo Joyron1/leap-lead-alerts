@@ -69,7 +69,7 @@ export function Portfolio({ positions, account }: { positions: Position[]; accou
       <section className="card table-wrap">
         <table className="holdings">
           <thead>
-            <tr><th>נייר</th><th>כמות</th><th>מחיר</th><th>היום</th><th>שווי</th><th>רווח / הפסד</th><th>משקל</th></tr>
+            <tr><th>נייר</th><th>כמות</th><th>מחיר</th><th>היום</th><th>רווח היום</th><th>שווי</th><th>רווח / הפסד</th><th>משקל</th></tr>
           </thead>
           <tbody>
             {p.holdings.map((h) => (
@@ -78,12 +78,13 @@ export function Portfolio({ positions, account }: { positions: Position[]; accou
                 <td className="num">{qty(h.quantity)}</td>
                 <td className="num" title={h.quoted ? undefined : "מחיר הסגירה האחרון מ-IBKR (אין מחיר חי לנייר הזה)"}>{h.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{h.quoted ? "" : " *"}</td>
                 <td className={`num pf${tone(h.dayPct)}`}>{h.dayPct === null ? "—" : signedPct(h.dayPct)}</td>
+                <td className={`num pf${tone(h.dayChange)}`}>{h.dayChange === null ? "—" : signed(h.dayChange)}</td>
                 <td className="num"><strong>{cash(h.value)}</strong></td>
                 <td className={`num pf${tone(h.pnl)}`}>{h.pnl === null ? "—" : <>{signed(h.pnl)}{h.pnlPct !== null && <small> {signedPct(h.pnlPct)}</small>}</>}</td>
                 <td className="num">{pct(h.weight)}</td>
               </tr>
             ))}
-            {!p.holdings.length && <tr><td colSpan={7} className="muted empty">אין אחזקות פתוחות.</td></tr>}
+            {!p.holdings.length && <tr><td colSpan={8} className="muted empty">אין אחזקות פתוחות.</td></tr>}
           </tbody>
         </table>
       </section>

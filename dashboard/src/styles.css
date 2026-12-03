@@ -493,17 +493,17 @@ table.holdings td { vertical-align: middle; }
 .pf-name small { display: block; color: var(--muted); font-size: 11.5px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 table.holdings td small { color: inherit; opacity: .8; font-size: 11.5px; }
 @media (max-width: 860px) {
-  /* phone: security · price · today · value */
-  table.holdings th:nth-child(2), table.holdings td:nth-child(2), table.holdings th:nth-child(6), table.holdings td:nth-child(6),
-  table.holdings th:nth-child(7), table.holdings td:nth-child(7) { display: none; }
-  .pf-name small { max-width: 110px; }
+  /* phone: security · today · value · profit / loss */
+  table.holdings th:nth-child(2), table.holdings td:nth-child(2), table.holdings th:nth-child(3), table.holdings td:nth-child(3),
+  table.holdings th:nth-child(5), table.holdings td:nth-child(5), table.holdings th:nth-child(8), table.holdings td:nth-child(8) { display: none; }
+  table.holdings td:nth-child(7) small { display: block; }
+  .pf-name small { max-width: 96px; }
 }
 @media (max-width: 380px) {
   .tabs .tab { font-size: 11.5px; }
-  .pf-name small { max-width: 84px; }
-}
-@media (max-width: 340px) {
-  table.holdings th:nth-child(3), table.holdings td:nth-child(3) { display: none; }
+  .pf-name small { max-width: 70px; }
+  table.holdings { font-size: 11.5px; }
+  table.holdings th, table.holdings td { padding-inline: 3px; }
 }
 
 table.holdings th:not(:first-child) { text-align: left; }
