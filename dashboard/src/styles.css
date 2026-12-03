@@ -1,26 +1,26 @@
-/* "Ice" control-room theme (chosen by the owner, 2026-11-30): one committed dark look, mobile first.
-   Cool blue accent on blue-black panels; numbers in a monospace face so columns and counters line up. */
+/* "Soft wallet" theme (chosen by the owner, 2026-12-03): the soft layout (big rounded cards, no frame
+   lines, large type) in the wallet palette (money green on green-black). One committed dark look. */
 :root {
   color-scheme: dark;
-  --page: #0b1016;
-  --surface: #121a23;
-  --ink: #e8eef4;
-  --ink-2: #b4c0cc;
-  --muted: #8b9aa9;
-  --grid: #1e2a36;
-  --axis: #2c3c4d;
-  --border: #1e2a36;
-  --series: #46bdff;
-  --series-strong: #9adcff;
-  --series-wash: rgba(70, 189, 255, 0.12);
-  --on-series: #04121c;
-  --others: #24415a;
-  --good: #4ade80;
+  --page: #0a100d;
+  --surface: #121c16;
+  --ink: #eaf3ed;
+  --ink-2: #b7c6bc;
+  --muted: #8ea296;
+  --grid: #1d2b23;
+  --axis: #2b3f33;
+  --border: #22332a;          /* inputs and buttons; cards themselves are borderless */
+  --series: #3ddc84;
+  --series-strong: #8af0b8;
+  --series-wash: rgba(61, 220, 132, 0.13);
+  --on-series: #03170b;
+  --others: #1f4a33;
+  --good: #3ddc84;
   --bad: #ff8a8a;
   --warning: #fab219;
-  --radius: 14px;
-  --font: "IBM Plex Sans Hebrew", "Heebo", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --radius: 22px;
+  --font: "Rubik", "Heebo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: var(--font);        /* numbers share the text face here; .num keeps tabular figures */
   --tabbar-h: 62px;
   font-family: var(--font);
   font-size: 15px;
@@ -217,7 +217,7 @@ button.primary:disabled { background: var(--others); border-color: var(--others)
 button.link.danger { color: var(--bad); }
 
 /* ---------- analytics ---------- */
-:root { --c1: #46bdff; --c2: #d95926; --c3: #199e70; --c4: #c98500; --c5: #d55181; }
+:root { --c1: #3ddc84; --c2: #d95926; --c3: #3987e5; --c4: #c98500; --c5: #d55181; }
 .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .card-head h2 { margin-bottom: 2px; }
 .control-row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -435,4 +435,46 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
   /* labels such as "$2,500–$5,000" get the room they need before the bar does */
   .barlist li { grid-template-columns: fit-content(48%) 1fr auto; }
   .legend { gap: 6px 12px; }
+}
+
+/* ================= Soft wallet: shape ================= */
+.card, .tile, .leap-clock, .record { border-color: transparent; }
+.tile { padding: 16px 18px; }
+.tile-value, .cash-balance, .record-value, .wallet-value { font-weight: 700; letter-spacing: -0.01em; }
+.tile-hero .tile-value { font-weight: 800; }
+.tab.active { box-shadow: none; }
+.seg { border-color: transparent; background: var(--surface); }
+.segmented { border-color: transparent; background: var(--surface); }
+.segmented .seg { background: none; }
+button, input, select { border-radius: 12px; }
+.pill { border-color: var(--border); }
+.tooltip, .toast { border-color: var(--border); border-radius: 14px; }
+.record { border-radius: 16px; }
+.after, .money-input { border-radius: 14px; }
+
+/* "in the box now" */
+.wallet {
+  border-radius: 26px; padding: 20px 20px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  background: linear-gradient(160deg, #17472e, #0f2219 70%);
+}
+.wallet-value { font-size: clamp(34px, 11vw, 52px); line-height: 1.05; }
+.chip-soft { display: inline-block; padding: 4px 12px; border-radius: 999px; background: var(--series-wash); color: var(--series); font-weight: 600; font-size: 13px; }
+.wallet-chart { position: relative; width: 100%; height: 84px; margin-top: 8px; }
+.wallet-chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.wallet-line { fill: none; stroke: var(--series); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+/* the chart is revealed left to right (time order) by an animated clip; no dash tricks, so the line is always whole */
+.wallet-chart svg { clip-path: inset(-10px 100% -10px -10px); animation: wallet-draw 1.4s cubic-bezier(.3, .7, .2, 1) .15s forwards; }
+.wallet-area { fill: var(--series); opacity: 0.16; }
+.wallet-dot { position: absolute; right: -5px; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: var(--series);
+  box-shadow: 0 0 0 4px rgba(61, 220, 132, 0.22); opacity: 0; animation: wallet-pop .35s ease-out 1.45s forwards; }
+.wallet-cap { font-size: 12px; }
+@keyframes wallet-draw { to { clip-path: inset(-10px -10px -10px -10px); } }
+@keyframes wallet-pop { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .wallet-chart svg { animation: none; clip-path: none; }
+  .wallet-dot { animation: none; opacity: 1; }
+}
+@media (max-width: 860px) {
+  .tile-hero .tile-value { font-size: clamp(32px, 11.5vw, 46px); }
+  .tabs { border-top-color: transparent; }
 }

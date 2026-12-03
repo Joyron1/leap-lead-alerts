@@ -306,7 +306,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
       {error && <div className="alert alert-error">⚠ הרענון האחרון נכשל: {error}. מוצגים הנתונים מ{relativeHe(loadedAt)}.</div>}
 
       <main>
-        {tab === "overview" && <Overview leads={leads} days={days} cover={cover} range={range} onSite={openSite} />}
+        {tab === "overview" && <Overview leads={leads} days={days} cover={cover} range={range} onSite={openSite} withdrawals={withdrawals} />}
         {tab === "analytics" && <Analytics leads={leads} days={days} cover={cover} range={range} />}
         {tab === "sites" && <Sites leads={leads} cover={cover} range={range} today={today} onSite={openSite} />}
         {tab === "leads" && <Leads leads={leads} cover={cover} range={range} site={site} setSite={setSite} />}

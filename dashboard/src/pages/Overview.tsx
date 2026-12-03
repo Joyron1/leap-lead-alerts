@@ -1,7 +1,8 @@
 import { ColumnChart, type Column } from "../components/ColumnChart";
 import { BarList } from "../components/BarList";
 import { StatTile } from "../components/StatTile";
-import { dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Day, type Lead } from "../lib/data";
+import { WalletCard } from "../components/WalletCard";
+import { dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Day, type Lead, type Withdrawal } from "../lib/data";
 import { fireMarks, int, money, moneyScale, moneyShort, pct } from "../lib/format";
 import { daysInclusive, leapTime, longDay, monthLabel, relativeHe, shortDay, type Range } from "../lib/time";
 
@@ -15,8 +16,8 @@ const STATE_NAMES: Record<string, string> = {
   VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
 };
 
-export function Overview({ leads, days, cover, range, onSite }: {
-  leads: Lead[]; days: Day[]; cover: string; range: Range; onSite: (host: string) => void;
+export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
+  leads: Lead[]; days: Day[]; cover: string; range: Range; onSite: (host: string) => void; withdrawals: Withdrawal[];
 }) {
   const { cur, prev } = periodTotals(range, days, leads);
   const accRate = (t: { leads: number; accepted: number }) => (t.leads ? t.accepted / t.leads : 0);
@@ -53,6 +54,8 @@ export function Overview({ leads, days, cover, range, onSite }: {
 
   return (
     <div className="stack">
+      <WalletCard days={days} withdrawals={withdrawals} />
+
       <section className="tiles">
         <StatTile hero label="הכנסה" value={money(cur.earnings)} cur={cur.earnings} prev={prev?.earnings ?? null} prevLabel={range.prevLabel} />
         <StatTile label="לידים" value={int(cur.leads)} cur={cur.leads} prev={prev?.leads ?? null} prevLabel={range.prevLabel} />

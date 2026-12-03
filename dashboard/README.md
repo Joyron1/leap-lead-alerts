@@ -92,11 +92,13 @@ npm run selftest    # pure data/time logic, no network
 npm run build       # production bundle in dist/
 ```
 
-## Design: "Ice" control room (since 2026-11-30)
+## Design: "Soft wallet" (since 2026-12-03)
 
-One committed dark theme chosen by the owner (no light mode): blue-black panels, a cool blue accent,
-IBM Plex Sans Hebrew for text and IBM Plex Mono for every number. Mobile first: under 860px the five
-sections are a fixed bottom tab bar, the range pills scroll sideways in one row, the header keeps only
-brand / live dot / Leap clock, and everything else (currency, notifications, sound, refresh, sign-out)
-folds behind the ⚙ button. The overview has a "recent leads" feed. Tokens live at the top of
-`src/styles.css`; the phone rules are in the "Ice layout" section at its end.
+One committed dark theme chosen by the owner (no light mode): the soft layout (large rounded cards with
+no frame lines, big type, Rubik throughout) in the wallet palette (money green on green-black). It
+replaced the blue "Ice" theme of 2026-11-30; the mobile-first structure from that round stays: under
+860px the five sections are a fixed bottom tab bar, the seven range pills share one row, the header
+keeps brand / live dot / Leap clock and folds the rest behind the ⚙ button, and tables show only the
+columns that fit. The overview opens with the wallet card ("בקופה עכשיו"): balance, earnings since the
+last withdrawal, and the 30-day balance line, which draws itself on every open or return to the app
+(`components/WalletCard.tsx`; honours prefers-reduced-motion). Tokens are at the top of `src/styles.css`.

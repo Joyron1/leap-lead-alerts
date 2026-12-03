@@ -90,11 +90,12 @@ function Preview() {
       <p className="alert alert-info" style={{ margin: "12px 0" }}>תצוגה מקדימה עם נתונים סינתטיים בלבד (פיתוח). אלה לא הנתונים האמיתיים.</p>
       <div className="rangebar">{RANGES.map((r) => <button key={r.key} className={key === r.key ? "seg active" : "seg"} onClick={() => setKey(r.key)}>{r.label}</button>)}</div>
       {page === "sites" ? <Sites leads={leads} cover={days[0].day} range={range} today={today} onSite={() => {}} />
+        : page === "overview" ? <Overview leads={leads} days={days} cover={days[0].day} range={range} onSite={() => {}} withdrawals={WITHDRAWALS} />
         : page === "leads" ? <Leads leads={leads} cover={days[0].day} range={range} site="" setSite={() => {}} />
         : (<>
           <Analytics leads={leads} days={days} cover={days[0].day} range={range} />
           <h2 style={{ marginTop: 32 }}>סקירה</h2>
-          <Overview leads={leads} days={days} cover={days[0].day} range={range} onSite={() => {}} />
+          <Overview leads={leads} days={days} cover={days[0].day} range={range} onSite={() => {}} withdrawals={WITHDRAWALS} />
         </>)}
     </div>
   );
