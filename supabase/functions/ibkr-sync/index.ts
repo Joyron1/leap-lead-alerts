@@ -7,6 +7,7 @@
 //                   public quote source, so the value in the dashboard moves during the day.
 //  {"chart":"NVDA","range":"1y"}  from the dashboard, with a signed-in ADMIN's JWT instead of the cron key:
 //                   price history of one held instrument for its page (only symbols that are in the portfolio).
+//  {"info":"NVDA"}  same caller rule as chart: company facts, analyst counts, next earnings date and news (Finnhub).
 //  {"flex":true,"dry":true} / {"debug":true,"symbols":["AAPL"]}   look without writing anything.
 //
 // Nothing here can trade: the Flex token only reads reports. No account number, name or any other
@@ -171,13 +172,63 @@ async function chartFor(symbol: string, range: string) {
   };
 }
 
+// Company facts, analyst counts, next earnings date and recent news for one held US stock (Finnhub).
+// Each part is optional: whatever fails is simply missing from the answer.
+async function infoFor(symbol: string) {
+  if (!FINNHUB_KEY) throw new Error("FINNHUB_API_KEY not set");
+  const { data, error } = await supabase.from("ibkr_positions").select("symbol, asset_class, currency");
+  if (error) throw new Error(`select positions: ${error.message}`);
+  const held = ((data ?? []) as { symbol: string; asset_class: string; currency: string }[]).find((p) => p.symbol === symbol);
+  const sym = held && quoteSymbol(held);
+  if (!sym) throw new Error("no company data for this instrument");
+  const fh = sym.replace("-", ".");
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const now = Date.now();
+  // deno-lint-ignore no-explicit-any
+  const get = async (path: string): Promise<any> => {
+    try { return JSON.parse(await getText(`https://finnhub.io/api/v1/${path}`, { "x-finnhub-token": FINNHUB_KEY })); } catch { return null; }
+  };
+  const [profile, metric, recs, news, cal] = await Promise.all([
+    get(`stock/profile2?symbol=${encodeURIComponent(fh)}`),
+    get(`stock/metric?symbol=${encodeURIComponent(fh)}&metric=all`),
+    get(`stock/recommendation?symbol=${encodeURIComponent(fh)}`),
+    get(`company-news?symbol=${encodeURIComponent(fh)}&from=${day(now - 10 * 86400e3)}&to=${day(now)}`),
+    get(`calendar/earnings?symbol=${encodeURIComponent(fh)}&from=${day(now)}&to=${day(now + 120 * 86400e3)}`),
+  ]);
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const s = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
+  const m = metric?.metric ?? {};
+  const word = s(profile?.name).split(/[\s,.]+/)[0].toLowerCase();
+  const about = (h: unknown) => { const t = String(h ?? "").toLowerCase(); return (word.length > 2 && t.includes(word)) || new RegExp(`\\b${fh.toLowerCase().replace(".", "\\.")}\\b`).test(t); };
+  const rec = Array.isArray(recs) && recs.length ? [...recs].sort((a, b) => String(b.period).localeCompare(String(a.period)))[0] : null;
+  const next = Array.isArray(cal?.earningsCalendar)
+    ? [...cal.earningsCalendar].filter((e) => typeof e?.date === "string").sort((a, b) => a.date.localeCompare(b.date))[0] : null;
+  return {
+    symbol,
+    profile: profile?.name ? {
+      name: s(profile.name), industry: s(profile.finnhubIndustry), exchange: s(profile.exchange), country: s(profile.country, 8),
+      ipo: s(profile.ipo, 10), marketCap: n(profile.marketCapitalization) === null ? null : profile.marketCapitalization * 1e6,
+    } : null,
+    metrics: metric?.metric ? {
+      pe: n(m.peTTM) ?? n(m.peBasicExclExtraTTM), eps: n(m.epsTTM) ?? n(m.epsBasicExclExtraItemsTTM), beta: n(m.beta),
+      dividendYield: n(m.dividendYieldIndicatedAnnual), revenueGrowth: n(m.revenueGrowthTTMYoy), netMargin: n(m.netProfitMarginTTM),
+    } : null,
+    analysts: rec ? { period: s(rec.period, 10), strongBuy: n(rec.strongBuy) ?? 0, buy: n(rec.buy) ?? 0, hold: n(rec.hold) ?? 0, sell: n(rec.sell) ?? 0, strongSell: n(rec.strongSell) ?? 0 } : null,
+    earnings: next ? { date: s(next.date, 10), hour: s(next.hour, 4), epsEstimate: n(next.epsEstimate) } : null,
+    // Finnhub tags loosely related stories too: those that name the company or ticker come first.
+    news: Array.isArray(news) ? news.filter((x) => typeof x?.url === "string" && x.url.startsWith("https://") && x.headline)
+      .sort((a, b) => Number(about(b.headline)) - Number(about(a.headline)) || (b.datetime ?? 0) - (a.datetime ?? 0)).slice(0, 6)
+      .map((x) => ({ headline: s(x.headline, 220), source: s(x.source, 40), url: s(x.url, 500), at: (Number(x.datetime) || 0) * 1000 })) : [],
+  };
+}
+
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get("origin");
   const json = (o: unknown, status = 200) =>
     new Response(JSON.stringify(o), { status, headers: { ...cors(origin), "content-type": "application/json" } });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string };
+  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string };
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const key = keyRow?.value ?? "";
   const isSystem = !!key && req.headers.get("x-cron-key") === key;
@@ -189,7 +240,11 @@ Deno.serve(async (req: Request) => {
     const user = data.user;
     if (!user?.email || !user.email_confirmed_at) return json({ error: "forbidden" }, 403);
     const { data: row } = await supabase.from("dashboard_users").select("role").eq("email", user.email.toLowerCase()).maybeSingle();
-    if (row?.role !== "admin" || typeof body.chart !== "string") return json({ error: "forbidden" }, 403);
+    if (row?.role !== "admin" || (typeof body.chart !== "string" && typeof body.info !== "string")) return json({ error: "forbidden" }, 403);
+  }
+  if (typeof body.info === "string") {
+    try { return json({ ok: true, ...(await infoFor(body.info)) }); }
+    catch (e) { return json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 200) }, 502); }
   }
   if (typeof body.chart === "string") {
     try { return json({ ok: true, ...(await chartFor(body.chart, String(body.range ?? "1y"))) }); }

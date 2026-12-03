@@ -91,7 +91,16 @@ function Preview() {
           <div className="segmented world"><button className="seg">Snap Loans</button><button className="seg active">התיק</button></div>
           <span className="spacer" /><button className="icon-btn menu-btn">⚙</button></header>
         <p className="alert alert-info" style={{ margin: "12px 0" }}>תצוגה מקדימה של התיק עם נתונים סינתטיים בלבד.</p>
-        {page === "stock" ? <Stock holding={nvda} account={ACCOUNT} onBack={() => {}} load={fakeChart} />
+        {page === "stock" ? <Stock holding={nvda} account={ACCOUNT} onBack={() => {}} load={fakeChart} loadInfo={async () => ({
+          profile: { name: "NVIDIA Corporation", industry: "Semiconductors", exchange: "NASDAQ NMS - GLOBAL MARKET", country: "US", ipo: "1999-01-22", marketCap: 4.18e12 },
+          metrics: { pe: 38.2, eps: 4.49, beta: 1.93, dividendYield: 0.02, revenueGrowth: 61.4, netMargin: 55.8 },
+          analysts: { period: addDays(todayPT(), -2), strongBuy: 21, buy: 37, hold: 11, sell: 1, strongSell: 1 },
+          earnings: { date: addDays(todayPT(), 48), hour: "amc", epsEstimate: 1.42 },
+          news: [
+            { headline: "Example headline: chipmaker reports record data-center revenue (synthetic)", source: "Example Wire", url: "https://example.com/1", at: Date.now() - 2 * 3600e3 },
+            { headline: "Example headline: analysts weigh export rules and next-generation supply (synthetic)", source: "Example Daily", url: "https://example.com/2", at: Date.now() - 26 * 3600e3 },
+          ],
+        })} />
           : page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} onOpen={() => {}} /> : <Portfolio positions={[]} account={null} />}
       </div>
     );

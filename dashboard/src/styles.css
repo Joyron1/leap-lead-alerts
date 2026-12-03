@@ -566,3 +566,19 @@ tr.row-link:hover td { background: var(--series-wash); }
   .segmented.world ~ .live span { font-size: 12px; }
   .segmented.world ~ .leap-clock { padding: 4px 8px; }
 }
+
+/* stock page: company facts, analysts, news */
+.fact-empty { font-size: 15px !important; font-weight: 500 !important; }
+.an-bar { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden; margin: 4px 0 10px; }
+.an-bar span { min-width: 4px; }
+.an-buy { background: var(--good); } .an-hold { background: var(--c4); } .an-sell { background: var(--bad); }
+.an-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
+.an-legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-inline-end: 6px; }
+.news { list-style: none; margin: 0; padding: 0; }
+.news li { padding: 10px 0; border-top: 1px solid var(--grid); }
+.news li:first-child { border-top: 0; padding-top: 2px; }
+.news a { display: block; color: var(--ink); text-decoration: none; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
+.news a:hover { color: var(--series); text-decoration: underline; }
+.news small { display: block; font-size: 12px; margin-top: 2px; }
+.range-ends { gap: 8px; }
+@media (max-width: 380px) { .range-ends { font-size: 11.5px; } }

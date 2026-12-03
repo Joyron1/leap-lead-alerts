@@ -89,3 +89,18 @@ export async function fetchStockChart(symbol: string, range: string): Promise<St
   if (!data?.ok) throw new Error(String(data?.error ?? "no data"));
   return { points: data.points ?? [], meta: data.meta };
 }
+
+export type StockInfo = {
+  profile: { name: string; industry: string; exchange: string; country: string; ipo: string; marketCap: number | null } | null;
+  metrics: { pe: number | null; eps: number | null; beta: number | null; dividendYield: number | null; revenueGrowth: number | null; netMargin: number | null } | null;
+  analysts: { period: string; strongBuy: number; buy: number; hold: number; sell: number; strongSell: number } | null;
+  earnings: { date: string; hour: string; epsEstimate: number | null } | null;
+  news: { headline: string; source: string; url: string; at: number }[];
+};
+// Company facts, analyst counts, next earnings date and news for one held stock (same admin-only function).
+export async function fetchStockInfo(symbol: string): Promise<StockInfo> {
+  const { data, error } = await supabase.functions.invoke("ibkr-sync", { body: { info: symbol } });
+  if (error) throw new Error(error.message);
+  if (!data?.ok) throw new Error(String(data?.error ?? "no data"));
+  return { profile: data.profile ?? null, metrics: data.metrics ?? null, analysts: data.analysts ?? null, earnings: data.earnings ?? null, news: data.news ?? [] };
+}

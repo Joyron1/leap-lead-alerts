@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchStockChart, type StockChart } from "../lib/api";
+import { fetchStockChart, fetchStockInfo, type StockChart, type StockInfo } from "../lib/api";
+import { longDay, relativeHe } from "../lib/time";
 import type { Account, Holding } from "../lib/portfolio";
 import { pct } from "../lib/format";
 import { moneyIn } from "./Portfolio";
@@ -22,10 +23,18 @@ const stamp = (t: number, intraday: boolean) => new Intl.DateTimeFormat("he-IL",
   : { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", year: "numeric" }).format(new Date(t));
 
 // One holding: its price over time, the owners' position in it, and the day's market figures.
-export function Stock({ holding, account, onBack, load = fetchStockChart }: {
+export function Stock({ holding, account, onBack, load = fetchStockChart, loadInfo = fetchStockInfo }: {
   holding: Holding; account: Account | null; onBack: () => void;
   load?: (symbol: string, range: StockRange) => Promise<StockChart>;
+  loadInfo?: (symbol: string) => Promise<StockInfo>;
 }) {
+  const [info, setInfo] = useState<StockInfo | null>(null);
+  useEffect(() => {
+    let on = true;
+    setInfo(null);
+    loadInfo(holding.symbol).then((i) => { if (on) setInfo(i); }).catch(() => { /* the page works without it */ });
+    return () => { on = false; };
+  }, [holding.symbol, loadInfo]);
   const [range, setRange] = useState<StockRange>("1y");
   const [data, setData] = useState<StockChart | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +67,8 @@ export function Stock({ holding, account, onBack, load = fetchStockChart }: {
       <button className="link back" onClick={onBack}>→ חזרה לתיק</button>
 
       <section className="wallet">
-        <div className="stock-head"><strong dir="ltr">{h.symbol}</strong><span className="muted" dir="ltr">{m?.name || h.description}</span></div>
+        <div className="stock-head"><strong dir="ltr">{h.symbol}</strong><span className="muted" dir="ltr">{info?.profile?.name || m?.name || h.description}</span></div>
+        {info?.profile?.industry && <div className="muted small" dir="ltr">{info.profile.industry}</div>}
         <div className="wallet-value num">{usd(price)}</div>
         {h.dayPct !== null && h.prevClose !== null && (
           <span className={`chip-soft day${tone(h.dayPct)}`}>
@@ -110,10 +120,78 @@ export function Stock({ holding, account, onBack, load = fetchStockChart }: {
         </section>
       )}
 
+      {info && (info.profile || info.metrics || info.earnings) && (
+        <section>
+          <h2 className="section-title">על החברה</h2>
+          <div className="stock-tiles">
+            <Fact label="שווי שוק" value={info.profile?.marketCap ? "$" + compact(info.profile.marketCap) : null} sub={info.profile?.exchange.split(" ")[0]} />
+            <Fact label="מכפיל רווח (P/E)" value={info.metrics?.pe != null && info.metrics.pe > 0 ? info.metrics.pe.toFixed(1) : null} sub={info.metrics?.eps != null && info.metrics.eps < 0 ? "החברה מפסידה, אין מכפיל" : "מחיר חלקי רווח שנתי למניה"} />
+            <Fact label="רווח למניה (12 חודשים)" value={info.metrics?.eps != null ? (info.metrics.eps < 0 ? "−" : "") + usd(Math.abs(info.metrics.eps)) : null} />
+            <Fact label="צמיחת הכנסות (שנה)" value={info.metrics?.revenueGrowth != null ? signedPct(info.metrics.revenueGrowth / 100) : null} sub={info.metrics?.netMargin != null ? `שולי רווח נקי ${info.metrics.netMargin.toFixed(1)}%` : undefined} />
+            <Fact label="תשואת דיבידנד" value={info.metrics?.dividendYield ? info.metrics.dividendYield.toFixed(2) + "%" : null} empty="לא מחלקת" />
+            <Fact label="בטא (תנודתיות מול השוק)" value={info.metrics?.beta != null ? info.metrics.beta.toFixed(2) : null} sub={info.metrics?.beta != null ? (info.metrics.beta > 1.2 ? "תנודתית יותר מהשוק" : info.metrics.beta < 0.8 ? "תנודתית פחות מהשוק" : "דומה לשוק") : undefined} />
+            <Fact label="הדוח הרבעוני הבא" value={info.earnings ? longDay(info.earnings.date) : null} empty="לא פורסם תאריך"
+              sub={info.earnings ? `${info.earnings.hour === "amc" ? "אחרי הסגירה" : info.earnings.hour === "bmo" ? "לפני הפתיחה" : "השעה לא ידועה"}${info.earnings.epsEstimate != null ? ` · צפי רווח למניה ${(info.earnings.epsEstimate < 0 ? "−" : "") + usd(Math.abs(info.earnings.epsEstimate))}` : ""}` : undefined} />
+          </div>
+        </section>
+      )}
+
+      {info?.analysts && <Analysts a={info.analysts} />}
+
+      {info && info.news.length > 0 && (
+        <section className="card">
+          <h2>חדשות אחרונות</h2>
+          <ul className="news">
+            {info.news.map((x) => (
+              <li key={x.url}>
+                <a href={x.url} target="_blank" rel="noopener noreferrer" dir="ltr">{x.headline}</a>
+                <small className="muted">{x.source}{x.at ? ` · ${relativeHe(x.at)}` : ""}</small>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <p className="note small">
         המחירים ממקור ציבורי ועשויים להיות שונים מעט מ-IBKR. העמוד מציג נתונים בלבד, לא המלצה לקנות או למכור.
       </p>
     </div>
+  );
+}
+
+function Fact({ label, value, sub, empty = "אין נתון" }: { label: string; value: string | null; sub?: string; empty?: string }) {
+  return (
+    <div className="tile">
+      <div className="tile-label">{label}</div>
+      <div className={value === null ? "tile-value muted fact-empty" : "tile-value num"}>{value ?? empty}</div>
+      {sub && value !== null && <div className="delta muted">{sub}</div>}
+    </div>
+  );
+}
+
+// What Wall Street analysts currently say, as counts. Information, not this dashboard's advice.
+function Analysts({ a }: { a: NonNullable<StockInfo["analysts"]> }) {
+  const groups = [
+    { key: "buy", label: "קנייה", n: a.strongBuy + a.buy },
+    { key: "hold", label: "החזקה", n: a.hold },
+    { key: "sell", label: "מכירה", n: a.sell + a.strongSell },
+  ];
+  const total = groups.reduce((s, g) => s + g.n, 0);
+  if (!total) return null;
+  return (
+    <section className="card">
+      <div className="card-head"><div>
+        <h2>דעת האנליסטים</h2>
+        <p className="muted small">{total} אנליסטים שמסקרים את המניה, מעודכן ל-{longDay(a.period)}</p>
+      </div></div>
+      <div className="an-bar" role="img" aria-label={groups.map((g) => `${g.label}: ${g.n}`).join(", ")}>
+        {groups.filter((g) => g.n > 0).map((g) => <span key={g.key} className={`an-${g.key}`} style={{ flexGrow: g.n }} />)}
+      </div>
+      <div className="an-legend">
+        {groups.map((g) => <span key={g.key}><i className={`sw an-${g.key}`} />{g.label} <strong className="num">{g.n}</strong> <span className="muted num">({pct(g.n / total)})</span></span>)}
+      </div>
+      <p className="note small">זה מידע על עמדות של אנליסטים בשוק, לא המלצה של המערכת ולא ייעוץ השקעות.</p>
+    </section>
   );
 }
 
