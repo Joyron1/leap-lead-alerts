@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { Session } from "@supabase/supabase-js";
 import { configError, supabase } from "./lib/supabase";
 import { buildDaily, leadsCoverageFrom, normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./lib/data";
-import { fetchLeads, fetchPortfolio, fetchStats, fetchWithdrawals } from "./lib/api";
+import { fetchLeads, fetchMarket, fetchPortfolio, fetchStats, fetchWithdrawals, type Market } from "./lib/api";
 import { portfolio, type Account, type Position } from "./lib/portfolio";
 import { chime, loadKaching, notificationsSupported, subscribeLive, systemNotify, unlockAudio, type LiveStatus } from "./lib/live";
 import { disablePush, enablePush, pushState, pushSupported, refreshPush, sendTestPush, type PushState } from "./lib/push";
@@ -86,6 +86,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
   const [stock, setStock] = useState<string | null>(null);   // conid of the holding whose page is open
   const [pf, setPf] = useState<{ positions: Position[]; account: Account | null } | null>(null);
   const [pfError, setPfError] = useState<string | null>(null);
+  const [market, setMarket] = useState<Market | null>(null);
   const [rangeKey, setRangeKey] = useState<RangeKey>(() => (store.get("range") as RangeKey) || "30d");
   const [site, setSite] = useState("");
   const [leads, setLeads] = useState<Lead[] | null>(null);
@@ -193,11 +194,14 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     const go = () => fetchPortfolio()
       .then((p) => { if (on) { setPf(p); setPfError(null); } })
       .catch((e) => { if (on) setPfError(String((e as Error)?.message ?? e)); });
-    go();
+    // Indices and headlines are a bonus: when they fail the last ones stay, and the page works without them.
+    const goMarket = () => fetchMarket().then((m) => { if (on) setMarket(m); }).catch(() => {});
+    go(); goMarket();
     const t = setInterval(() => { if (!document.hidden) go(); }, PORTFOLIO_MS);
+    const tm = setInterval(() => { if (!document.hidden) goMarket(); }, 2 * PORTFOLIO_MS);
     const onVis = () => { if (!document.hidden) go(); };
     document.addEventListener("visibilitychange", onVis);
-    return () => { on = false; clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+    return () => { on = false; clearInterval(t); clearInterval(tm); document.removeEventListener("visibilitychange", onVis); };
   }, [world]);
   useEffect(() => store.set("world", savedWorld), [savedWorld]);
   useEffect(() => { window.scrollTo(0, 0); }, [stock, world]);
@@ -343,7 +347,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
           : (() => {
             const open = stock ? portfolio(pf.positions, pf.account).holdings.find((h) => h.conid === stock) : undefined;
             return open ? <Stock holding={open} account={pf.account} onBack={() => setStock(null)} />
-              : <Portfolio positions={pf.positions} account={pf.account} onOpen={setStock} />;
+              : <Portfolio positions={pf.positions} account={pf.account} onOpen={setStock} market={market} />;
           })())}
         {world === "snap" && <>
         {tab === "overview" && <Overview leads={leads} days={days} cover={cover} range={range} onSite={openSite} withdrawals={withdrawals} />}

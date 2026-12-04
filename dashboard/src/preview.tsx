@@ -104,7 +104,17 @@ function Preview() {
             { headline: "Example headline: analysts weigh export rules and next-generation supply (synthetic)", source: "Example Daily", url: "https://example.com/2", at: Date.now() - 26 * 3600e3 },
           ],
         })} />
-          : page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} onOpen={() => {}} /> : <Portfolio positions={[]} account={null} />}
+          : page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} onOpen={() => {}} market={{
+            indices: [
+              { symbol: "^GSPC", name: "S&P 500", price: 6841.27, prevClose: 6802.1, at: Date.now() - 4 * 60e3, points: Array.from({ length: 40 }, (_, i) => 6800 + Math.sin(i / 5) * 12 + i * 1) },
+              { symbol: "^IXIC", name: "Nasdaq", price: 22310.45, prevClose: 22398.9, at: Date.now() - 4 * 60e3, points: Array.from({ length: 40 }, (_, i) => 22400 + Math.sin(i / 5) * 40 + i * -2.2) },
+              { symbol: "^DJI", name: "Dow Jones", price: 47120.6, prevClose: 47005.33, at: Date.now() - 4 * 60e3, points: Array.from({ length: 40 }, (_, i) => 47000 + Math.sin(i / 5) * 60 + i * 3) },
+            ],
+            news: [
+              { headline: "Example headline: stocks edge higher ahead of jobs report (synthetic)", source: "Example Wire", url: "https://example.com/m1", at: Date.now() - 40 * 60e3 },
+              { headline: "Example headline: treasury yields slip as traders weigh rate path (synthetic)", source: "Example Daily", url: "https://example.com/m2", at: Date.now() - 3 * 3600e3 },
+            ],
+          }} /> : <Portfolio positions={[]} account={null} />}
       </div>
     );
   }

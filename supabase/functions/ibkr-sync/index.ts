@@ -8,6 +8,8 @@
 //  {"chart":"NVDA","range":"1y"}  from the dashboard, with a signed-in ADMIN's JWT instead of the cron key:
 //                   price history of one held instrument for its page (only symbols that are in the portfolio).
 //  {"info":"NVDA"}  same caller rule as chart: company facts, analyst counts, next earnings date and news (Finnhub).
+//  {"market":true}  same caller rule as chart: the three main US indices (price, day change, intraday line)
+//                   and general market headlines, for the top of the portfolio page.
 //  {"summary":true} once a day after the US close: Claude writes a short Hebrew briefing per held US stock
 //                   (price, news, next report) into ibkr_summaries. Only public market data is sent to Claude,
 //                   never the owners' quantity, cost or value. Information only, never buy/sell advice.
@@ -229,6 +231,43 @@ async function infoFor(symbol: string, excerpts = false) {
   };
 }
 
+// ---------- market overview: main indices + general headlines ----------
+const INDICES = [{ symbol: "^GSPC", name: "S&P 500" }, { symbol: "^IXIC", name: "Nasdaq" }, { symbol: "^DJI", name: "Dow Jones" }];
+
+// Each part is optional: an index or the news that fails is simply missing from the answer.
+async function marketOverview() {
+  const indices = (await Promise.all(INDICES.map(async (ix) => {
+    try {
+      const j = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ix.symbol)}?interval=5m&range=1d`,
+        { "user-agent": "Mozilla/5.0" }));
+      const res = j?.chart?.result?.[0];
+      const m = res?.meta ?? {};
+      const price = Number(m.regularMarketPrice);
+      if (!(price > 0)) return null;
+      const prev = Number(m.chartPreviousClose ?? m.previousClose);
+      const closes = ((res?.indicators?.quote?.[0]?.close ?? []) as (number | null)[]).filter((c): c is number => typeof c === "number" && c > 0);
+      const step = Math.max(1, Math.ceil(closes.length / 40));
+      const points = closes.filter((_, i) => i % step === 0 || i === closes.length - 1).map((c) => Math.round(c * 100) / 100);
+      return { ...ix, price, prevClose: prev > 0 ? prev : null, at: (Number(m.regularMarketTime) || 0) * 1000 || null, points };
+    } catch { return null; }
+  }))).filter((x) => x !== null);
+  let news: { headline: string; source: string; url: string; at: number }[] = [];
+  if (FINNHUB_KEY) {
+    try {
+      const raw = JSON.parse(await getText("https://finnhub.io/api/v1/news?category=general", { "x-finnhub-token": FINNHUB_KEY }));
+      const s = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+      // deno-lint-ignore no-explicit-any
+      news = (Array.isArray(raw) ? raw : []).filter((x: any) => typeof x?.url === "string" && x.url.startsWith("https://") && x.headline)
+        // deno-lint-ignore no-explicit-any
+        .sort((a: any, b: any) => (b.datetime ?? 0) - (a.datetime ?? 0)).slice(0, 8)
+        // deno-lint-ignore no-explicit-any
+        .map((x: any) => ({ headline: s(x.headline, 220).replace(/\s+[-|]\s+(Reuters|CNBC|MarketWatch|Bloomberg)\s*$/i, ""), source: s(x.source, 40), url: s(x.url, 500), at: (Number(x.datetime) || 0) * 1000 }));
+    } catch { /* the indices are still worth showing */ }
+  }
+  if (!indices.length && !news.length) throw new Error("no market data right now");
+  return { indices, news };
+}
+
 // ---------- daily written summary (Claude) ----------
 const SUMMARY_MODEL = "claude-opus-5-5";
 const SUMMARY_MAX = 15;          // stocks per run, largest first: keeps one run inside the edge time limit
@@ -362,22 +401,26 @@ Deno.serve(async (req: Request) => {
     new Response(JSON.stringify(o), { status, headers: { ...cors(origin), "content-type": "application/json" } });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string; summary?: boolean };
+  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string; summary?: boolean; market?: boolean };
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const key = keyRow?.value ?? "";
   const isSystem = !!key && req.headers.get("x-cron-key") === key;
 
   if (!isSystem) {
-    // The dashboard: a signed-in, confirmed ADMIN may read a chart. Nothing else is reachable this way.
+    // The dashboard: a signed-in, confirmed ADMIN may read a chart, company info or the market overview. Nothing else.
     const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
     const { data } = token ? await supabase.auth.getUser(token) : { data: { user: null } };
     const user = data.user;
     if (!user?.email || !user.email_confirmed_at) return json({ error: "forbidden" }, 403);
     const { data: row } = await supabase.from("dashboard_users").select("role").eq("email", user.email.toLowerCase()).maybeSingle();
-    if (row?.role !== "admin" || (typeof body.chart !== "string" && typeof body.info !== "string")) return json({ error: "forbidden" }, 403);
+    if (row?.role !== "admin" || (typeof body.chart !== "string" && typeof body.info !== "string" && body.market !== true)) return json({ error: "forbidden" }, 403);
   }
   if (typeof body.info === "string") {
     try { return json({ ok: true, ...(await infoFor(body.info)) }); }
+    catch (e) { return json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 200) }, 502); }
+  }
+  if (body.market === true && typeof body.chart !== "string") {
+    try { return json({ ok: true, ...(await marketOverview()) }); }
     catch (e) { return json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 200) }, 502); }
   }
   if (typeof body.chart === "string") {

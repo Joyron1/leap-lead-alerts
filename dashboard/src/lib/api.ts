@@ -112,3 +112,15 @@ export async function fetchStockSummary(symbol: string): Promise<StockSummary | 
   if (error) throw new Error(`ibkr_summaries: ${error.message}`);
   return data && { price: String(data.price), news: String(data.news), earnings: String(data.earnings), at: ts(data.generated_at) };
 }
+
+export type Market = {
+  indices: { symbol: string; name: string; price: number; prevClose: number | null; at: number | null; points: number[] }[];
+  news: { headline: string; source: string; url: string; at: number }[];
+};
+// The main US indices and general market headlines for the top of the portfolio page (same admin-only function).
+export async function fetchMarket(): Promise<Market> {
+  const { data, error } = await supabase.functions.invoke("ibkr-sync", { body: { market: true } });
+  if (error) throw new Error(error.message);
+  if (!data?.ok) throw new Error(String(data?.error ?? "no data"));
+  return { indices: data.indices ?? [], news: data.news ?? [] };
+}

@@ -1,4 +1,5 @@
 import { portfolio, type Account, type Position } from "../lib/portfolio";
+import type { Market } from "../lib/api";
 import { money, pct } from "../lib/format";
 import { longDay, relativeHe } from "../lib/time";
 
@@ -12,7 +13,7 @@ export const moneyIn = (base: string) => (n: number) => base === "USD" ? money(n
   : new Intl.NumberFormat("en-US", { style: "currency", currency: base, maximumFractionDigits: 2 }).format(n).replace("-", "−");
 
 // The owners' IBKR portfolio, read-only. Holdings come from IBKR once a day; prices move during US market hours.
-export function Portfolio({ positions, account, onOpen }: { positions: Position[]; account: Account | null; onOpen?: (conid: string) => void }) {
+export function Portfolio({ positions, account, onOpen, market }: { positions: Position[]; account: Account | null; onOpen?: (conid: string) => void; market?: Market | null }) {
   const p = portfolio(positions, account);
   const base = account?.base ?? "USD";
   const cash = moneyIn(base);
@@ -68,6 +69,26 @@ export function Portfolio({ positions, account, onOpen }: { positions: Position[
         </div>
       </section>
 
+      {market && market.indices.length > 0 && (
+        <section>
+          <h2 className="section-title">המדדים בארה״ב</h2>
+          <div className="indices">
+            {market.indices.map((ix) => {
+              const d = ix.prevClose ? ix.price / ix.prevClose - 1 : null;
+              return (
+                <div className="tile index-tile" key={ix.symbol}>
+                  <div className="tile-label"><bdi>{ix.name}</bdi></div>
+                  <div className="tile-value num">{ix.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                  <div className={`delta num pf${tone(d)}`}>{d === null || !ix.prevClose ? "—" : <>{arrow(d)} {signedPct(d)} <span className="muted">({(ix.price - ix.prevClose > 0 ? "+" : "−") + Math.abs(ix.price - ix.prevClose).toLocaleString("en-US", { maximumFractionDigits: 2 })})</span></>}</div>
+                  <IndexLine points={ix.points} base={ix.prevClose} down={d !== null && d < 0} />
+                </div>
+              );
+            })}
+          </div>
+          {market.indices[0].at !== null && <p className="muted small indices-cap">שינוי מול הסגירה הקודמת, מעודכן {relativeHe(market.indices[0].at)}</p>}
+        </section>
+      )}
+
       <section className="card table-wrap">
         <table className="holdings">
           <thead>
@@ -91,6 +112,20 @@ export function Portfolio({ positions, account, onOpen }: { positions: Position[
         </table>
       </section>
 
+      {market && market.news.length > 0 && (
+        <section className="card">
+          <h2>חדשות השוק</h2>
+          <ul className="news">
+            {market.news.map((x) => (
+              <li key={x.url}>
+                <a href={x.url} target="_blank" rel="noopener noreferrer" dir="ltr">{x.headline}</a>
+                <small className="muted">{x.source}{x.at ? ` · ${relativeHe(x.at)}` : ""}</small>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <p className="note small">
         לחיצה על נייר פותחת את העמוד שלו. האחזקות והמזומן מגיעים מ-IBKR פעם ביום{account?.reportDate ? ` (מעודכן לסוף יום ${longDay(account.reportDate)})` : ""}, לכן קנייה או מכירה מופיעה כאן למחרת.
         המחירים מתעדכנים כל 2 דקות בשעות המסחר בארה״ב ממקור מחירים ציבורי, ועשויים להיות שונים מעט ממה שמוצג ב-IBKR.
@@ -100,5 +135,20 @@ export function Portfolio({ positions, account, onOpen }: { positions: Position[
       {account?.syncError && <p className="alert alert-error" dir="auto">⚠ הסנכרון האחרון מול IBKR נכשל, מוצגות האחזקות האחרונות שהתקבלו: {account.syncError}</p>}
       {account?.quoteError && <p className="alert alert-error" dir="auto">⚠ עדכון המחירים האחרון נכשל: {account.quoteError}</p>}
     </div>
+  );
+}
+
+// The index's day so far, against the previous close (dashed). Drawn left to right in time.
+function IndexLine({ points, base, down }: { points: number[]; base: number | null; down: boolean }) {
+  if (points.length < 2) return null;
+  const W = 200, H = 44, pad = 3;
+  const lo = Math.min(...points, base ?? Infinity), hi = Math.max(...points, base ?? -Infinity), span = hi - lo || 1;
+  const y = (v: number) => pad + (1 - (v - lo) / span) * (H - 2 * pad);
+  const d = points.map((v, i) => `${i ? "L" : "M"}${((i / (points.length - 1)) * W).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  return (
+    <svg className={`index-line${down ? " down" : ""}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden style={{ direction: "ltr" }}>
+      {base !== null && <line className="price-ref" x1={0} x2={W} y1={y(base)} y2={y(base)} />}
+      <path d={d} />
+    </svg>
   );
 }
