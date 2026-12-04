@@ -105,7 +105,12 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
   // Display currency. Data is always dollars; ₪ multiplies by the latest USD→ILS rate at render time.
   const [currency, setCurrency] = useState<Currency>(() => (store.get("currency") === "ILS" ? "ILS" : "USD"));
   const [fx, setFx] = useState<Fx | null>(cachedFx);
-  useEffect(() => { loadFx().then((f) => f && setFx(f)); }, []);
+  useEffect(() => {
+    const go = () => loadFx().then((f) => f && setFx(f));
+    go();
+    const t = setInterval(go, 3600e3);   // the Bank of Israel publishes once a day; an open tab picks it up within the hour
+    return () => clearInterval(t);
+  }, []);
   useEffect(() => store.set("currency", currency), [currency]);
   const showIls = currency === "ILS" && !!fx;
   setDisplayCurrency(showIls ? "ILS" : "USD", fx?.rate ?? 0);   // before any child formats an amount
