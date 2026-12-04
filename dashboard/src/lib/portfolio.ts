@@ -28,6 +28,49 @@ export type Portfolio = {
   unquoted: number;            // holdings valued at the last close only
 };
 
+export type Trade = {
+  execId: string; conid: string; symbol: string; description: string; assetClass: string; currency: string;
+  multiplier: number; quantity: number; price: number; netCash: number | null; tradeDate: string; tradeTime: string | null;
+};
+
+// The daily Flex statement is as of account.reportDate. Trades dated after it (today's, from the Trade
+// Confirmation query) are applied on top: quantities move, cost follows average cost, cash takes the trade's
+// net cash, and a position sold out disappears. Once the next statement covers that day, nothing is applied.
+export function applyTrades(positions: Position[], account: Account | null, trades: Trade[]):
+  { positions: Position[]; account: Account | null; applied: Trade[] } {
+  const since = account?.reportDate;
+  const applied = since ? trades.filter((t) => t.tradeDate > since)
+    .sort((a, b) => (a.tradeDate + (a.tradeTime ?? "")).localeCompare(b.tradeDate + (b.tradeTime ?? ""))) : [];
+  if (!applied.length) return { positions, account, applied };
+  const base = account?.base ?? "USD";
+  const byConid = new Map(positions.map((p) => [p.conid, { ...p }]));
+  let cash = account?.cash ?? null;
+  for (const t of applied) {
+    const p = byConid.get(t.conid);
+    if (p) {
+      const before = p.quantity;
+      p.quantity = before + t.quantity;
+      if (p.costBasis !== null) {
+        p.costBasis = Math.sign(t.quantity) === Math.sign(before) || before === 0
+          ? p.costBasis + t.quantity * t.price * t.multiplier     // adding to the position
+          : p.costBasis * (Math.abs(before) > 0 ? Math.max(0, p.quantity / before) : 0);   // reducing it: average cost
+      }
+    } else if (t.currency === base || t.currency === "USD" && base === "USD") {
+      byConid.set(t.conid, {
+        conid: t.conid, symbol: t.symbol, description: t.description, assetClass: t.assetClass, currency: t.currency,
+        quantity: t.quantity, multiplier: t.multiplier, costBasis: t.quantity * t.price * t.multiplier, closePrice: t.price,
+        fxToBase: 1, lastPrice: null, prevClose: null, quoteAt: null,
+      });
+    }
+    if (cash !== null && t.currency === base) cash += t.netCash ?? -t.quantity * t.price * t.multiplier;
+  }
+  return {
+    positions: [...byConid.values()].filter((p) => Math.abs(p.quantity) > 1e-9),
+    account: account && { ...account, cash },
+    applied,
+  };
+}
+
 export function portfolio(positions: Position[], account: Account | null): Portfolio {
   const rows = positions.map((p) => {
     const quoted = p.lastPrice !== null && p.lastPrice > 0;

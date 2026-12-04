@@ -14,20 +14,23 @@
 //                   (price, news, next report) into ibkr_summaries. Only public market data is sent to Claude,
 //                   never the owners' quantity, cost or value. Information only, never buy/sell advice.
 //                   {"summary":true,"dry":true,"symbols":["NVDA"]} returns the text without storing it.
-//  {"flex":true,"dry":true} / {"debug":true,"symbols":["AAPL"]}   look without writing anything.
+//  {"trades":true}  every 5 minutes on weekdays: today's executions from the Trade Confirmation Flex query
+//                   into ibkr_trades, so the dashboard shows a buy or sale the same day (see syncTrades).
+//  {"flex":true,"dry":true} / {"trades":true,"dry":true} / {"debug":true,"symbols":["AAPL"]}   look without writing anything.
 //
 // Nothing here can trade: the Flex token only reads reports. No account number, name or any other
 // personal detail is stored; only instrument, quantity, cost and prices.
 // Auth: x-cron-key header (value stored in app_secrets.cron_key).
-// Secrets: IBKR_FLEX_TOKEN, IBKR_FLEX_QUERY_ID; optional FINNHUB_API_KEY (preferred quote source when set,
+// Secrets: IBKR_FLEX_TOKEN, IBKR_FLEX_QUERY_ID, IBKR_TRADES_QUERY_ID (today's trades); optional FINNHUB_API_KEY (preferred quote source when set,
 // required for info and summary) and ANTHROPIC_API_KEY (summary).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk";
-import { parseFlexReply, parseFlexStatement, quoteSymbol, type FlexStatement } from "../_shared/flex.ts";
+import { parseFlexReply, parseFlexStatement, parseTradeConfirms, quoteSymbol, type FlexStatement } from "../_shared/flex.ts";
 
 const FLEX_TOKEN = Deno.env.get("IBKR_FLEX_TOKEN") ?? "";
 const FLEX_QUERY = Deno.env.get("IBKR_FLEX_QUERY_ID") ?? "";
+const TRADES_QUERY = Deno.env.get("IBKR_TRADES_QUERY_ID") ?? "";
 const FINNHUB_KEY = Deno.env.get("FINNHUB_API_KEY") ?? "";
 const FLEX_SEND = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/SendRequest";
 const FLEX_GET = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement";
@@ -54,8 +57,13 @@ async function getText(url: string, headers: Record<string, string> = {}): Promi
 
 // ---------- Flex: holdings ----------
 async function fetchFlex(): Promise<FlexStatement> {
-  if (!FLEX_TOKEN || !FLEX_QUERY) throw new Error("IBKR_FLEX_TOKEN / IBKR_FLEX_QUERY_ID not set");
-  const sent = parseFlexReply(await getText(`${FLEX_SEND}?t=${encodeURIComponent(FLEX_TOKEN)}&q=${encodeURIComponent(FLEX_QUERY)}&v=3`));
+  if (!FLEX_QUERY) throw new Error("IBKR_FLEX_QUERY_ID not set");
+  return parseFlexStatement(await fetchFlexXml(FLEX_QUERY));
+}
+
+async function fetchFlexXml(query: string): Promise<string> {
+  if (!FLEX_TOKEN) throw new Error("IBKR_FLEX_TOKEN not set");
+  const sent = parseFlexReply(await getText(`${FLEX_SEND}?t=${encodeURIComponent(FLEX_TOKEN)}&q=${encodeURIComponent(query)}&v=3`));
   if (!sent) throw new Error("IBKR: unexpected reply to SendRequest");
   if (!sent.ok || !sent.reference) throw new Error(`IBKR ${sent.code}: ${sent.message || "request refused"}`);
 
@@ -66,7 +74,7 @@ async function fetchFlex(): Promise<FlexStatement> {
     const reply = parseFlexReply(xml);
     if (!reply) {
       if (!/<FlexQueryResponse[\s>]/.test(xml)) throw new Error("IBKR: the statement is not XML. Set the Flex query's format to XML.");
-      return parseFlexStatement(xml);
+      return xml;
     }
     if (!FLEX_NOT_READY.has(reply.code)) throw new Error(`IBKR ${reply.code}: ${reply.message || "statement failed"}`);
   }
@@ -90,6 +98,25 @@ async function saveFlex(s: FlexStatement) {
     ...(s.base_currency ? { base_currency: s.base_currency } : {}),
   });
   if (error) throw new Error(`upsert account: ${error.message}`);
+}
+
+// ---------- today's trades ----------
+// The Trade Confirmation query lists today's executions within minutes. They are stored as they are; the
+// dashboard applies those dated after the last Flex statement on top of it, so a sale or a buy shows up the
+// same day and the next morning's statement takes over without anything to undo here.
+async function syncTrades(dry: boolean) {
+  if (!TRADES_QUERY) throw new Error("IBKR_TRADES_QUERY_ID not set");
+  const trades = parseTradeConfirms(await fetchFlexXml(TRADES_QUERY));
+  if (dry) return { trades };
+  const now = new Date().toISOString();
+  if (trades.length) {
+    const { error } = await supabase.from("ibkr_trades").upsert(trades.map((t) => ({ ...t, fetched_at: now })), { onConflict: "exec_id" });
+    if (error) throw new Error(`upsert trades: ${error.message}`);
+  }
+  const old = new Date(Date.now() - 14 * 86400e3).toISOString().slice(0, 10);
+  await supabase.from("ibkr_trades").delete().lt("trade_date", old);
+  await supabase.from("ibkr_account").update({ trades_error: null, trades_at: now }).eq("id", 1);
+  return { trades: trades.length };
 }
 
 // ---------- quotes ----------
@@ -401,7 +428,7 @@ Deno.serve(async (req: Request) => {
     new Response(JSON.stringify(o), { status, headers: { ...cors(origin), "content-type": "application/json" } });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string; summary?: boolean; market?: boolean };
+  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string; summary?: boolean; market?: boolean; trades?: boolean };
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const key = keyRow?.value ?? "";
   const isSystem = !!key && req.headers.get("x-cron-key") === key;
@@ -436,6 +463,14 @@ Deno.serve(async (req: Request) => {
       catch (e) {
         const message = String((e as Error)?.message ?? e).slice(0, 300);
         if (!body.dry) await supabase.from("ibkr_account").update({ summary_error: message }).eq("id", 1);
+        return json({ ok: false, error: message }, 500);
+      }
+    }
+    if (body.trades) {
+      try { return json({ ok: true, dry: !!body.dry, ...(await syncTrades(!!body.dry)) }); }
+      catch (e) {
+        const message = String((e as Error)?.message ?? e).slice(0, 300);
+        if (!body.dry) await supabase.from("ibkr_account").update({ trades_error: message }).eq("id", 1);
         return json({ ok: false, error: message }, 500);
       }
     }

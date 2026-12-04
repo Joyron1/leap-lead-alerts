@@ -88,6 +88,33 @@ export function parseFlexStatement(xml: string): FlexStatement {
   };
 }
 
+// Trade Confirmation statement (the "dashboard-trades" query, period Today): one row per execution.
+// quantity is signed (+ bought, - sold); net_cash is in the trade's currency (- paid, + received).
+export type FlexTrade = {
+  exec_id: string; conid: string; symbol: string; description: string; asset_class: string; currency: string;
+  multiplier: number; quantity: number; price: number; net_cash: number | null; trade_date: string; trade_time: string | null;   // trade_time: IBKR's clock (US Eastern), HH:MM:SS
+};
+export function parseTradeConfirms(xml: string): FlexTrade[] {
+  const out = new Map<string, FlexTrade>();
+  for (const a of elements(xml, "TradeConfirm")) {
+    const side = (a.buySell ?? "").toUpperCase();
+    if (side.includes("CA.")) continue;                       // a cancellation, never a trade of its own
+    const qty = num(a.quantity), price = num(a.price), tradeDate = flexDate(a.tradeDate ?? a.dateTime);
+    if (!a.symbol || !qty || price === null || !tradeDate || !(side.startsWith("BUY") || side.startsWith("SELL"))) continue;
+    const id = a.execID || a.tradeID;
+    if (!id) continue;
+    const t = (a.dateTime ?? "").split(/[;, ]/)[1] ?? "";
+    out.set(id, {
+      exec_id: id, conid: a.conid || `${a.assetCategory}:${a.symbol}:${a.currency}`, symbol: a.symbol,
+      description: a.description ?? "", asset_class: a.assetCategory ?? "", currency: a.currency || "USD",
+      multiplier: num(a.multiplier) || 1, quantity: Math.abs(qty) * (side.startsWith("SELL") ? -1 : 1), price,
+      net_cash: num(a.netCash), trade_date: tradeDate,
+      trade_time: /^\d{6}$/.test(t) ? `${t.slice(0, 2)}:${t.slice(2, 4)}:${t.slice(4, 6)}` : null,
+    });
+  }
+  return [...out.values()];
+}
+
 // The ticker a public quote source knows, or null when only IBKR's own closing price can be used
 // (options, bonds, funds, non-US listings).
 export function quoteSymbol(p: { asset_class: string; currency: string; symbol: string }): string | null {

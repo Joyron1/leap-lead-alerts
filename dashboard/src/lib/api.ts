@@ -1,6 +1,6 @@
 import { supabase } from "./supabase";
 import { normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./data";
-import type { Account, Position } from "./portfolio";
+import { applyTrades, type Account, type Position, type Trade } from "./portfolio";
 
 // PostgREST caps a response at 1000 rows, so page through. What comes back is decided by the
 // RLS policies (signed-in, allow-listed, confirmed user) — nothing here widens access.
@@ -54,13 +54,21 @@ export async function fetchStats(): Promise<StatRow[]> {
 const n = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const ts = (v: unknown): number | null => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null);
 
-export async function fetchPortfolio(): Promise<{ positions: Position[]; account: Account | null }> {
-  const [pos, acc] = await Promise.all([
+// Holdings = the daily Flex statement plus today's trades applied on top (see applyTrades).
+export async function fetchPortfolio(): Promise<{ positions: Position[]; account: Account | null; todayTrades: Trade[] }> {
+  const [pos, acc, trd] = await Promise.all([
     supabase.from("ibkr_positions").select("conid,symbol,description,asset_class,currency,quantity,multiplier,cost_basis,close_price,fx_to_base,last_price,prev_close,quote_at"),
     supabase.from("ibkr_account").select("base_currency,cash,nav_reported,report_date,synced_at,sync_error,quote_error,summary_error").maybeSingle(),
+    supabase.from("ibkr_trades").select("exec_id,conid,symbol,description,asset_class,currency,multiplier,quantity,price,net_cash,trade_date,trade_time"),
   ]);
   if (pos.error) throw new Error(`ibkr_positions: ${pos.error.message}`);
   if (acc.error) throw new Error(`ibkr_account: ${acc.error.message}`);
+  const trades: Trade[] = trd.error ? [] : ((trd.data ?? []) as Record<string, unknown>[]).map((r) => ({
+    execId: String(r.exec_id), conid: String(r.conid), symbol: String(r.symbol), description: String(r.description ?? ""),
+    assetClass: String(r.asset_class ?? ""), currency: String(r.currency ?? "USD"), multiplier: n(r.multiplier) ?? 1,
+    quantity: n(r.quantity) ?? 0, price: n(r.price) ?? 0, netCash: n(r.net_cash), tradeDate: String(r.trade_date), tradeTime: (r.trade_time as string) ?? null,
+  }));
+  const raw = await (async () => {
   const positions = ((pos.data ?? []) as Record<string, unknown>[]).map((r) => ({
     conid: String(r.conid), symbol: String(r.symbol), description: String(r.description ?? ""), assetClass: String(r.asset_class ?? ""),
     currency: String(r.currency ?? "USD"), quantity: n(r.quantity) ?? 0, multiplier: n(r.multiplier) ?? 1,
@@ -75,6 +83,9 @@ export async function fetchPortfolio(): Promise<{ positions: Position[]; account
       syncedAt: ts(a.synced_at), syncError: (a.sync_error as string) ?? null, quoteError: (a.quote_error as string) ?? null, summaryError: (a.summary_error as string) ?? null,
     },
   };
+  })();
+  const merged = applyTrades(raw.positions, raw.account, trades);
+  return { positions: merged.positions, account: merged.account, todayTrades: merged.applied };
 }
 
 export type StockChart = {

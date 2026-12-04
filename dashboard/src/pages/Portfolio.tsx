@@ -1,4 +1,4 @@
-import { portfolio, type Account, type Position } from "../lib/portfolio";
+import { portfolio, type Account, type Position, type Trade } from "../lib/portfolio";
 import type { Market } from "../lib/api";
 import { money, pct } from "../lib/format";
 import { longDay, relativeHe } from "../lib/time";
@@ -13,7 +13,7 @@ export const moneyIn = (base: string) => (n: number) => base === "USD" ? money(n
   : new Intl.NumberFormat("en-US", { style: "currency", currency: base, maximumFractionDigits: 2 }).format(n).replace("-", "−");
 
 // The owners' IBKR portfolio, read-only. Holdings come from IBKR once a day; prices move during US market hours.
-export function Portfolio({ positions, account, onOpen, market }: { positions: Position[]; account: Account | null; onOpen?: (conid: string) => void; market?: Market | null }) {
+export function Portfolio({ positions, account, onOpen, market, todayTrades = [] }: { positions: Position[]; account: Account | null; onOpen?: (conid: string) => void; market?: Market | null; todayTrades?: Trade[] }) {
   const p = portfolio(positions, account);
   const base = account?.base ?? "USD";
   const cash = moneyIn(base);
@@ -60,7 +60,7 @@ export function Portfolio({ positions, account, onOpen, market }: { positions: P
         <div className="tile">
           <div className="tile-label">מזומן</div>
           <div className="tile-value num">{account?.cash === null || account?.cash === undefined ? "—" : cash(p.cash)}</div>
-          <div className="delta muted">{account?.reportDate ? `לפי IBKR, סוף יום ${longDay(account.reportDate)}` : "לא התקבל מ-IBKR"}</div>
+          <div className="delta muted">{todayTrades.length ? "כולל עסקאות היום" : account?.reportDate ? `לפי IBKR, סוף יום ${longDay(account.reportDate)}` : "לא התקבל מ-IBKR"}</div>
         </div>
         <div className="tile">
           <div className="tile-label">רווח / הפסד לא ממומש</div>
@@ -126,8 +126,25 @@ export function Portfolio({ positions, account, onOpen, market }: { positions: P
         </section>
       )}
 
+      {todayTrades.length > 0 && (
+        <section className="card">
+          <h2>עסקאות היום</h2>
+          <ul className="trades">
+            {todayTrades.map((t) => (
+              <li key={t.execId}>
+                <span className={`chip-soft day${t.quantity < 0 ? " down" : " up"}`}>{t.quantity < 0 ? "מכירה" : "קנייה"}</span>
+                <bdi className="sym">{t.symbol}</bdi>
+                <span className="num">{qty(Math.abs(t.quantity))} × {cash(t.price)}</span>
+                {t.tradeTime && <span className="muted small">{t.tradeTime.slice(0, 5)} שעון ניו יורק</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">כבר נכללות באחזקות ובמזומן למעלה. מחר בבוקר הדוח היומי של IBKR יחליף אותן.</p>
+        </section>
+      )}
+
       <p className="note small">
-        לחיצה על נייר פותחת את העמוד שלו. האחזקות והמזומן מגיעים מ-IBKR פעם ביום{account?.reportDate ? ` (מעודכן לסוף יום ${longDay(account.reportDate)})` : ""}, לכן קנייה או מכירה מופיעה כאן למחרת.
+        לחיצה על נייר פותחת את העמוד שלו. האחזקות והמזומן מגיעים מ-IBKR פעם ביום{account?.reportDate ? ` (מעודכן לסוף יום ${longDay(account.reportDate)})` : ""}, ועסקאות של היום נוספות עליהן תוך כמה דקות.
         המחירים מתעדכנים כל 2 דקות בשעות המסחר בארה״ב ממקור מחירים ציבורי, ועשויים להיות שונים מעט ממה שמוצג ב-IBKR.
         {p.unquoted > 0 && " * נייר בלי מחיר חי מוצג לפי מחיר הסגירה האחרון."}
         {" "}תצוגה בלבד, אי אפשר לבצע מכאן פעולות.

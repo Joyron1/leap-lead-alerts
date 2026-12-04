@@ -2,8 +2,8 @@
 import { buildDaily, cashBox, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
 import { fireMarks, money, moneyScale, moneyShort, niceTicks, setDisplayCurrency } from "./src/lib/format";
 import { aggregate, concentration, dayRecords, heatmap, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
-import { portfolio, type Position } from "./src/lib/portfolio";
-import { flexDate, parseFlexReply, parseFlexStatement, quoteSymbol } from "../supabase/functions/_shared/flex";
+import { applyTrades, portfolio, type Position, type Trade } from "./src/lib/portfolio";
+import { flexDate, parseFlexReply, parseFlexStatement, parseTradeConfirms, quoteSymbol } from "../supabase/functions/_shared/flex";
 import { addDays, leapClock, pacificDay, pacificMidnight, resolveRange } from "./src/lib/time";
 
 let failed = 0;
@@ -146,6 +146,33 @@ eq("portfolio: totals", [r2(pfo.invested), r2(pfo.total), r2(pfo.dayChange), r2(
 eq("portfolio: day % is against yesterday's total", r2((pfo.dayPct ?? 0) * 100), r2((110 / 4850.5) * 100));
 eq("portfolio: a short option's profit is positive when its price fell", r2(pfo.holdings[2].pnl), 50);
 eq("portfolio: no quotes at all means the day change is unknown, not zero", portfolio([toPos(fx.positions[3], null, null)], null).dayChange, null);
+
+// --- today's trades on top of the daily statement ---
+const TC = `<FlexQueryResponse><FlexStatements><FlexStatement><TradeConfirms>
+<TradeConfirm currency="USD" assetCategory="STK" symbol="BB" description="BLACKBERRY LTD" conid="1" multiplier="1" transactionType="ExchTrade" tradeID="T1" execID="E1" dateTime="20261204;101502" tradeDate="20261204" buySell="SELL" quantity="-100" price="4.5" netCash="449" />
+<TradeConfirm currency="USD" assetCategory="STK" symbol="BB" description="BLACKBERRY LTD" conid="1" multiplier="1" tradeID="T2" execID="E2" dateTime="20261204;101503" tradeDate="20261204" buySell="SELL" quantity="-11.3955" price="4.5" netCash="51.28" />
+<TradeConfirm currency="USD" assetCategory="STK" symbol="AMD" description="ADVANCED MICRO" conid="9" multiplier="1" tradeID="T3" execID="E3" dateTime="20261204;111000" tradeDate="20261204" buySell="BUY" quantity="2" price="200" netCash="-401" />
+<TradeConfirm currency="USD" assetCategory="STK" symbol="NVDA" conid="2" multiplier="1" tradeID="T4" execID="E4" dateTime="20261204;120000" tradeDate="20261204" buySell="SELL" quantity="-5" price="180" netCash="899" />
+<TradeConfirm currency="USD" assetCategory="STK" symbol="NVDA" conid="2" multiplier="1" tradeID="T5" execID="E5" dateTime="20261204;120100" tradeDate="20261204" buySell="SELL (Ca.)" quantity="5" price="180" netCash="-899" />
+</TradeConfirms></FlexStatement></FlexStatements></FlexQueryResponse>`;
+const tc = parseTradeConfirms(TC);
+eq("trades: parsed, signed, cancellations skipped", tc.map((t) => [t.symbol, t.quantity, t.trade_date, t.trade_time]),
+  [["BB", -100, "2026-12-04", "10:15:02"], ["BB", -11.3955, "2026-12-04", "10:15:03"], ["AMD", 2, "2026-12-04", "11:10:00"], ["NVDA", -5, "2026-12-04", "12:00:00"]]);
+const toTrade = (t: ReturnType<typeof parseTradeConfirms>[number]): Trade => ({
+  execId: t.exec_id, conid: t.conid, symbol: t.symbol, description: t.description, assetClass: t.asset_class, currency: t.currency,
+  multiplier: t.multiplier, quantity: t.quantity, price: t.price, netCash: t.net_cash, tradeDate: t.trade_date, tradeTime: t.trade_time,
+});
+const basePos = (conid: string, symbol: string, quantity: number, costBasis: number): Position => ({
+  conid, symbol, description: "", assetClass: "STK", currency: "USD", quantity, multiplier: 1, costBasis, closePrice: 5,
+  fxToBase: 1, lastPrice: null, prevClose: null, quoteAt: null,
+});
+const acct = { base: "USD", cash: 1000, navReported: null, reportDate: "2026-12-03", syncedAt: null, syncError: null, quoteError: null };
+const at = applyTrades([basePos("1", "BB", 111.3955, 500), basePos("2", "NVDA", 10, 1500)], acct, tc.map(toTrade));
+eq("trades: a sold-out position disappears, a new buy appears, a partial sale keeps average cost",
+  at.positions.map((p) => [p.symbol, r2(p.quantity), r2(p.costBasis)]), [["NVDA", 5, 750], ["AMD", 2, 400]]);
+eq("trades: cash takes each trade's net cash", r2(at.account?.cash ?? null), r2(1000 + 449 + 51.28 - 401 + 899));
+eq("trades: the next statement covers that day, so nothing is applied twice",
+  applyTrades([basePos("2", "NVDA", 5, 750)], { ...acct, reportDate: "2026-12-04" }, tc.map(toTrade)).applied.length, 0);
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 if (failed) throw new Error(`${failed} self-test check(s) failed`);
