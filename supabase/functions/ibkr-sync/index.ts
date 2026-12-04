@@ -7,7 +7,9 @@
 //                   public quote source, so the value in the dashboard moves during the day.
 //  {"chart":"NVDA","range":"1y"}  from the dashboard, with a signed-in ADMIN's JWT instead of the cron key:
 //                   price history of one held instrument for its page (only symbols that are in the portfolio).
-//  {"info":"NVDA"}  same caller rule as chart: company facts, analyst counts, next earnings date and news (Finnhub).
+//  {"info":"NVDA"}  same caller rule as chart: company facts, analyst counts, next earnings date and news (Finnhub),
+//                   plus `reports`: the last quarterly reports (EPS/revenue expected vs actual, price move after each).
+//  {"sparks":true}  same caller rule: a month of daily closes for every held instrument (the holding cards).
 //  {"market":true}  same caller rule as chart: the three main US indices (price, day change, intraday line)
 //                   and general market headlines, for the top of the portfolio page.
 //  {"summary":true} once a day after the US close: Claude writes a short Hebrew briefing per held US stock
@@ -243,6 +245,28 @@ async function chartFor(symbol: string, range: string) {
   };
 }
 
+// The last month of daily closes of every held instrument that has a public price, for the holding cards.
+// Keyed by the position's own symbol. Same rule as chart: only what is in ibkr_positions.
+async function sparksFor() {
+  const { data, error } = await supabase.from("ibkr_positions").select("symbol, asset_class, currency, quantity");
+  if (error) throw new Error(`select positions: ${error.message}`);
+  const rows = ((data ?? []) as { symbol: string; asset_class: string; currency: string; quantity: number }[]).filter((r) => Number(r.quantity) !== 0);
+  const out: Record<string, { t: number; c: number }[]> = {};
+  await Promise.all(rows.map(async (r) => {
+    const sym = quoteSymbol(r);
+    if (!sym) return;
+    try {
+      const j = JSON.parse(await getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=1mo`, { "user-agent": "Mozilla/5.0" }));
+      const res = j?.chart?.result?.[0];
+      const ts: number[] = res?.timestamp ?? [];
+      const closes: (number | null)[] = res?.indicators?.quote?.[0]?.close ?? [];
+      out[r.symbol] = ts.map((t, i) => ({ t: t * 1000, c: closes[i] })).filter((p): p is { t: number; c: number } => typeof p.c === "number" && p.c > 0)
+        .map((p) => ({ t: p.t, c: Math.round(p.c * 10000) / 10000 }));
+    } catch { /* a card without a line is fine */ }
+  }));
+  return { sparks: out };
+}
+
 // Company facts, analyst counts, next earnings date and recent news for one held US stock (Finnhub).
 // Each part is optional: whatever fails is simply missing from the answer.
 async function infoFor(symbol: string, excerpts = false) {
@@ -259,12 +283,16 @@ async function infoFor(symbol: string, excerpts = false) {
   const get = async (path: string): Promise<any> => {
     try { return JSON.parse(await getText(`https://finnhub.io/api/v1/${path}`, { "x-finnhub-token": FINNHUB_KEY })); } catch { return null; }
   };
-  const [profile, metric, recs, news, cal] = await Promise.all([
+  const [profile, metric, recs, news, cal, epsHist, pastCal, daily] = await Promise.all([
     get(`stock/profile2?symbol=${encodeURIComponent(fh)}`),
     get(`stock/metric?symbol=${encodeURIComponent(fh)}&metric=all`),
     get(`stock/recommendation?symbol=${encodeURIComponent(fh)}`),
     get(`company-news?symbol=${encodeURIComponent(fh)}&from=${day(now - 10 * 86400e3)}&to=${day(now)}`),
     get(`calendar/earnings?symbol=${encodeURIComponent(fh)}&from=${day(now)}&to=${day(now + 120 * 86400e3)}`),
+    get(`stock/earnings?symbol=${encodeURIComponent(fh)}`),
+    get(`calendar/earnings?symbol=${encodeURIComponent(fh)}&from=${day(now - 730 * 86400e3)}&to=${day(now - 86400e3)}`),
+    getText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=2y`, { "user-agent": "Mozilla/5.0" })
+      .then((t) => JSON.parse(t)).catch(() => null),
   ]);
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const s = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -285,13 +313,57 @@ async function infoFor(symbol: string, excerpts = false) {
       dividendYield: n(m.dividendYieldIndicatedAnnual), revenueGrowth: n(m.revenueGrowthTTMYoy), netMargin: n(m.netProfitMarginTTM),
     } : null,
     analysts: rec ? { period: s(rec.period, 10), strongBuy: n(rec.strongBuy) ?? 0, buy: n(rec.buy) ?? 0, hold: n(rec.hold) ?? 0, sell: n(rec.sell) ?? 0, strongSell: n(rec.strongSell) ?? 0 } : null,
-    earnings: next ? { date: s(next.date, 10), hour: s(next.hour, 4), epsEstimate: n(next.epsEstimate) } : null,
+    earnings: next ? { date: s(next.date, 10), hour: s(next.hour, 4), epsEstimate: n(next.epsEstimate), revenueEstimate: n(next.revenueEstimate) } : null,
+    reports: pastReports(epsHist, pastCal, daily),
     // Finnhub tags loosely related stories too: those that name the company or ticker come first.
     news: Array.isArray(news) ? news.filter((x) => typeof x?.url === "string" && x.url.startsWith("https://") && x.headline)
       .sort((a, b) => Number(about(b.headline)) - Number(about(a.headline)) || (b.datetime ?? 0) - (a.datetime ?? 0)).slice(0, 6)
       .map((x) => ({ headline: s(x.headline, 220), source: s(x.source, 40), url: s(x.url, 500), at: (Number(x.datetime) || 0) * 1000,
         ...(excerpts ? { excerpt: s(x.summary, 400) } : {}) })) : [],
   };
+}
+
+// The last quarterly reports of one stock: expected vs actual earnings per share and revenue (Finnhub), and
+// how the share price moved on the first trading day after the report (Yahoo daily closes). Facts only.
+// deno-lint-ignore no-explicit-any
+function pastReports(epsHist: any, pastCal: any, daily: any) {
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  type R = { year: number; quarter: number; period: string | null; date: string | null; hour: string; epsActual: number | null; epsEstimate: number | null;
+    revenueActual: number | null; revenueEstimate: number | null; move: number | null };
+  const by = new Map<string, R>();
+  const slot = (year: number, quarter: number) => {
+    const k = `${year}Q${quarter}`;
+    if (!by.has(k)) by.set(k, { year, quarter, period: null, date: null, hour: "", epsActual: null, epsEstimate: null, revenueActual: null, revenueEstimate: null, move: null });
+    return by.get(k)!;
+  };
+  for (const e of Array.isArray(epsHist) ? epsHist : []) {
+    if (!n(e?.year) || !n(e?.quarter)) continue;
+    const r = slot(e.year, e.quarter);
+    r.period = typeof e.period === "string" ? e.period.slice(0, 10) : null;
+    r.epsActual = n(e.actual); r.epsEstimate = n(e.estimate);
+  }
+  for (const e of Array.isArray(pastCal?.earningsCalendar) ? pastCal.earningsCalendar : []) {
+    if (!n(e?.year) || !n(e?.quarter) || typeof e?.date !== "string") continue;
+    const r = slot(e.year, e.quarter);
+    r.date = e.date.slice(0, 10); r.hour = typeof e.hour === "string" ? e.hour.slice(0, 4) : "";
+    r.epsActual ??= n(e.epsActual); r.epsEstimate ??= n(e.epsEstimate);
+    r.revenueActual = n(e.revenueActual); r.revenueEstimate = n(e.revenueEstimate);
+  }
+  // Price reaction: before the open -> that day's close vs the day before; after the close (or unknown) -> next day vs that day.
+  const res = daily?.chart?.result?.[0];
+  const ts: number[] = res?.timestamp ?? [];
+  const closes: (number | null)[] = res?.indicators?.quote?.[0]?.close ?? [];
+  const days = ts.map((t, i) => ({ d: usDay(t * 1000), c: closes[i] })).filter((x): x is { d: string; c: number } => typeof x.c === "number" && x.c > 0);
+  for (const r of by.values()) {
+    if (!r.date || r.epsActual === null) continue;
+    const i = days.findIndex((x) => x.d >= r.date!);
+    if (i < 0) continue;
+    const onDay = days[i].d === r.date;
+    const [a, b] = r.hour === "bmo" || !onDay ? [i - 1, i] : [i, i + 1];
+    if (a >= 0 && b < days.length) r.move = Math.round((days[b].c / days[a].c - 1) * 10000) / 10000;
+  }
+  return [...by.values()].filter((r) => r.epsActual !== null || r.revenueActual !== null)
+    .sort((a, b) => b.year - a.year || b.quarter - a.quarter).slice(0, 8);
 }
 
 // ---------- market overview: main indices + general headlines ----------
@@ -584,7 +656,7 @@ Deno.serve(async (req: Request) => {
     new Response(JSON.stringify(o), { status, headers: { ...cors(origin), "content-type": "application/json" } });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string; summary?: boolean; market?: boolean; trades?: boolean; history?: boolean; from?: string; to?: string };
+  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string; summary?: boolean; market?: boolean; trades?: boolean; history?: boolean; from?: string; to?: string; sparks?: boolean };
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const key = keyRow?.value ?? "";
   const isSystem = !!key && req.headers.get("x-cron-key") === key;
@@ -596,7 +668,11 @@ Deno.serve(async (req: Request) => {
     const user = data.user;
     if (!user?.email || !user.email_confirmed_at) return json({ error: "forbidden" }, 403);
     const { data: row } = await supabase.from("dashboard_users").select("role").eq("email", user.email.toLowerCase()).maybeSingle();
-    if (row?.role !== "admin" || (typeof body.chart !== "string" && typeof body.info !== "string" && body.market !== true)) return json({ error: "forbidden" }, 403);
+    if (row?.role !== "admin" || (typeof body.chart !== "string" && typeof body.info !== "string" && body.market !== true && body.sparks !== true)) return json({ error: "forbidden" }, 403);
+  }
+  if (body.sparks === true) {
+    try { return json({ ok: true, ...(await sparksFor()) }); }
+    catch (e) { return json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 200) }, 502); }
   }
   if (typeof body.info === "string") {
     try { return json({ ok: true, ...(await infoFor(body.info)) }); }

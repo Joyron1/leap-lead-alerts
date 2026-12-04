@@ -10,7 +10,7 @@ import { Overview } from "./pages/Overview";
 import { Cash } from "./pages/Cash";
 import { Sites } from "./pages/Sites";
 import { Leads } from "./pages/Leads";
-import { Portfolio } from "./pages/Portfolio";
+import { Portfolio, type PfTab } from "./pages/Portfolio";
 import { Stock } from "./pages/Stock";
 import { portfolio } from "./lib/portfolio";
 import type { Account, Position } from "./lib/portfolio";
@@ -98,13 +98,27 @@ function Preview() {
           profile: { name: "NVIDIA Corporation", industry: "Semiconductors", exchange: "NASDAQ NMS - GLOBAL MARKET", country: "US", ipo: "1999-01-22", marketCap: 4.18e12 },
           metrics: { pe: 38.2, eps: 4.49, beta: 1.93, dividendYield: 0.02, revenueGrowth: 61.4, netMargin: 55.8 },
           analysts: { period: addDays(todayPT(), -2), strongBuy: 21, buy: 37, hold: 11, sell: 1, strongSell: 1 },
-          earnings: { date: addDays(todayPT(), 48), hour: "amc", epsEstimate: 1.42 },
+          earnings: { date: addDays(todayPT(), 48), hour: "amc", epsEstimate: 1.42, revenueEstimate: 5.4e10 },
+          reports: [
+            { year: 2027, quarter: 3, period: "2026-10-31", date: addDays(todayPT(), -17), hour: "amc", epsActual: 1.31, epsEstimate: 1.25, revenueActual: 5.1e10, revenueEstimate: 4.96e10, move: -0.031 },
+            { year: 2027, quarter: 2, period: "2026-07-31", date: null, hour: "", epsActual: 1.05, epsEstimate: 1.01, revenueActual: null, revenueEstimate: null, move: null },
+            { year: 2027, quarter: 1, period: "2026-04-30", date: null, hour: "", epsActual: 0.81, epsEstimate: 0.85, revenueActual: null, revenueEstimate: null, move: null },
+            { year: 2026, quarter: 4, period: "2026-01-31", date: null, hour: "", epsActual: 0.89, epsEstimate: 0.84, revenueActual: null, revenueEstimate: null, move: null },
+          ],
           news: [
             { headline: "Example headline: chipmaker reports record data-center revenue (synthetic)", source: "Example Wire", url: "https://example.com/1", at: Date.now() - 2 * 3600e3 },
             { headline: "Example headline: analysts weigh export rules and next-generation supply (synthetic)", source: "Example Daily", url: "https://example.com/2", at: Date.now() - 26 * 3600e3 },
           ],
         })} />
           : page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} onOpen={() => {}}
+            section={(new URLSearchParams(location.search).get("tab") ?? "home") as PfTab}
+            loadSparks={async () => Object.fromEntries(POSITIONS.map((p, j) => { let v = 100; const w = Array.from({ length: 21 }, (_, i) => ({ t: Date.now() - (21 - i) * 86400e3, c: (v = v * (1 + Math.sin(i / 3 + j) * 0.012 + (j % 2 ? -0.004 : 0.006))) })); const k = (p.lastPrice ?? p.closePrice ?? 100) / v; return [p.symbol, w.map((x) => ({ t: x.t, c: x.c * k }))]; }))}
+            loadCashTx={async () => [
+              { id: "d1", day: addDays(todayPT(), -100), type: "Deposits/Withdrawals", currency: "ILS", amount: 6700, amountBase: 2243.83, symbol: null, description: null },
+              { id: "d2", day: addDays(todayPT(), -40), type: "Deposits/Withdrawals", currency: "ILS", amount: 6400, amountBase: 2064.83, symbol: null, description: null },
+              { id: "v1", day: addDays(todayPT(), -3), type: "Dividends", currency: "USD", amount: 4.93, amountBase: 4.93, symbol: "MSFT", description: null },
+              { id: "w1", day: addDays(todayPT(), -3), type: "Withholding Tax", currency: "USD", amount: -1.23, amountBase: -1.23, symbol: "MSFT", description: null },
+            ]}
             loadDaily={async () => Array.from({ length: 120 }, (_, i) => ({ day: addDays(todayPT(), i - 120), nav: 2000 + i * 40 + Math.sin(i / 6) * 150, spx: 6500 + i * 3 + Math.sin(i / 8) * 60, flow: i % 30 === 10 ? 600 : 0 }))}
             todayTrades={[{ execId: "x1", conid: "c1", symbol: "BB", description: "", assetClass: "STK", currency: "USD", multiplier: 1, quantity: -111.4, price: 10.65, netCash: 1183.9, tradeDate: todayPT(), tradeTime: "09:30:18" }]}
             market={{

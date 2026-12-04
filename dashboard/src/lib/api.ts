@@ -123,15 +123,30 @@ export type StockInfo = {
   profile: { name: string; industry: string; exchange: string; country: string; ipo: string; marketCap: number | null } | null;
   metrics: { pe: number | null; eps: number | null; beta: number | null; dividendYield: number | null; revenueGrowth: number | null; netMargin: number | null } | null;
   analysts: { period: string; strongBuy: number; buy: number; hold: number; sell: number; strongSell: number } | null;
-  earnings: { date: string; hour: string; epsEstimate: number | null } | null;
+  earnings: { date: string; hour: string; epsEstimate: number | null; revenueEstimate?: number | null } | null;
+  reports: Report[];
   news: { headline: string; source: string; url: string; at: number }[];
+};
+// One past quarterly report: expected vs actual, and the share price's move on the first trading day after it.
+export type Report = {
+  year: number; quarter: number; period: string | null; date: string | null; hour: string;
+  epsActual: number | null; epsEstimate: number | null; revenueActual: number | null; revenueEstimate: number | null; move: number | null;
 };
 // Company facts, analyst counts, next earnings date and news for one held stock (same admin-only function).
 export async function fetchStockInfo(symbol: string): Promise<StockInfo> {
   const { data, error } = await supabase.functions.invoke("ibkr-sync", { body: { info: symbol } });
   if (error) throw new Error(error.message);
   if (!data?.ok) throw new Error(String(data?.error ?? "no data"));
-  return { profile: data.profile ?? null, metrics: data.metrics ?? null, analysts: data.analysts ?? null, earnings: data.earnings ?? null, news: data.news ?? [] };
+  return { profile: data.profile ?? null, metrics: data.metrics ?? null, analysts: data.analysts ?? null, earnings: data.earnings ?? null, reports: data.reports ?? [], news: data.news ?? [] };
+}
+
+// A month of daily closes per held symbol, for the holding cards (same admin-only function).
+export type Sparks = Record<string, { t: number; c: number }[]>;
+export async function fetchSparks(): Promise<Sparks> {
+  const { data, error } = await supabase.functions.invoke("ibkr-sync", { body: { sparks: true } });
+  if (error) throw new Error(error.message);
+  if (!data?.ok) throw new Error(String(data?.error ?? "no data"));
+  return data.sparks ?? {};
 }
 
 export type StockSummary = { price: string; news: string; earnings: string; at: number | null };

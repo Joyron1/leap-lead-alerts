@@ -17,7 +17,7 @@ import { Sites } from "./pages/Sites";
 import { Leads } from "./pages/Leads";
 import { Cash } from "./pages/Cash";
 import { Analytics } from "./pages/Analytics";
-import { Portfolio } from "./pages/Portfolio";
+import { Portfolio, PF_TABS, type PfTab } from "./pages/Portfolio";
 import { Stock } from "./pages/Stock";
 
 type Tab = "overview" | "analytics" | "sites" | "leads" | "cash";
@@ -84,6 +84,8 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
   const [savedWorld, setWorld] = useState<World>(() => (new URLSearchParams(location.search).get("world") === "portfolio" || store.get("world") === "portfolio" ? "portfolio" : "snap"));   // ?world=portfolio: a stock alert was tapped
   const world: World = role === "admin" ? savedWorld : "snap";
   const [stock, setStock] = useState<string | null>(null);   // conid of the holding whose page is open
+  const [savedPfTab, setPfTab] = useState<PfTab>(() => (store.get("pfTab") as PfTab) || "home");
+  const pfTab: PfTab = PF_TABS.some((t) => t.key === savedPfTab) ? savedPfTab : "home";
   const [pf, setPf] = useState<{ positions: Position[]; account: Account | null; todayTrades?: Trade[] } | null>(null);
   const [pfError, setPfError] = useState<string | null>(null);
   const [market, setMarket] = useState<Market | null>(null);
@@ -209,7 +211,8 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     return () => { on = false; clearInterval(t); clearInterval(tm); document.removeEventListener("visibilitychange", onVis); };
   }, [world]);
   useEffect(() => store.set("world", savedWorld), [savedWorld]);
-  useEffect(() => { window.scrollTo(0, 0); }, [stock, world]);
+  useEffect(() => store.set("pfTab", pfTab), [pfTab]);
+  useEffect(() => { window.scrollTo(0, 0); }, [stock, world, pfTab]);
 
   const reloadWithdrawals = useCallback(async () => { setWithdrawals(await fetchWithdrawals()); }, []);
 
@@ -300,6 +303,11 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
             <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "tab active" : "tab"} onClick={() => setTab(t.key)}>{t.label}</button>
           ))}
         </nav>
+        <nav className="tabs" role="tablist" hidden={world !== "portfolio"} style={{ "--tab-count": PF_TABS.length } as CSSProperties}>
+          {PF_TABS.map((t) => (
+            <button key={t.key} role="tab" aria-selected={pfTab === t.key && !stock} className={pfTab === t.key && !stock ? "tab active" : "tab"} onClick={() => { setPfTab(t.key); setStock(null); }}>{t.label}</button>
+          ))}
+        </nav>
         <span className="spacer" />
         {world === "snap" && <span className={`live live-${live}`} title={live === "live" ? "לידים חדשים מופיעים כאן מיד" : "הנתונים עדיין מתרעננים כל 2 דקות"}>
           <span aria-hidden>●</span> {live === "live" ? "חי" : live === "connecting" ? "מתחבר…" : "לא מחובר"}
@@ -352,7 +360,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
           : (() => {
             const open = stock ? portfolio(pf.positions, pf.account).holdings.find((h) => h.conid === stock) : undefined;
             return open ? <Stock holding={open} account={pf.account} onBack={() => setStock(null)} />
-              : <Portfolio positions={pf.positions} account={pf.account} onOpen={setStock} market={market} todayTrades={pf.todayTrades} />;
+              : <Portfolio section={pfTab} positions={pf.positions} account={pf.account} onOpen={setStock} market={market} todayTrades={pf.todayTrades} />;
           })())}
         {world === "snap" && <>
         {tab === "overview" && <Overview leads={leads} days={days} cover={cover} range={range} onSite={openSite} withdrawals={withdrawals} />}

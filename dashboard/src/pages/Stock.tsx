@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchStockChart, fetchStockInfo, fetchStockSummary, type StockChart, type StockInfo, type StockSummary } from "../lib/api";
+import { fetchStockChart, fetchStockInfo, fetchStockSummary, type Report, type StockChart, type StockInfo, type StockSummary } from "../lib/api";
 import { longDay, relativeHe } from "../lib/time";
 import type { Account, Holding } from "../lib/portfolio";
 import { pct } from "../lib/format";
@@ -159,6 +159,8 @@ export function Stock({ holding, account, onBack, load = fetchStockChart, loadIn
         </section>
       )}
 
+      {info && (info.earnings || info.reports.length > 0) && <EarningsBoard next={info.earnings} reports={info.reports} />}
+
       {info?.analysts && <Analysts a={info.analysts} />}
 
       {info && info.news.length > 0 && (
@@ -189,6 +191,85 @@ function Fact({ label, value, sub, empty = "אין נתון" }: { label: string;
       <div className={value === null ? "tile-value muted fact-empty" : "tile-value num"}>{value ?? empty}</div>
       {sub && value !== null && <div className="delta muted">{sub}</div>}
     </div>
+  );
+}
+
+// Quarterly reports: the next one, and the last ones as expected vs actual earnings per share (and revenue when
+// known), with how the share price moved on the first trading day after each. Facts only.
+const eps = (n: number | null) => (n === null ? "—" : (n < 0 ? "−" : "") + usd(Math.abs(n)));
+const quarterName = (r: Report) => r.period
+  ? new Intl.DateTimeFormat("he-IL", { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(`${r.period}T00:00:00Z`))
+  : `Q${r.quarter} ${r.year}`;
+const hourName = (h: string) => (h === "amc" ? "אחרי הסגירה" : h === "bmo" ? "לפני הפתיחה" : "השעה לא ידועה");
+export function EarningsBoard({ next, reports }: { next: StockInfo["earnings"]; reports: Report[] }) {
+  const done = reports.filter((r) => r.epsActual !== null && r.epsEstimate !== null);
+  const beats = done.filter((r) => r.epsActual! >= r.epsEstimate!).length;
+  const chron = [...done].reverse();   // oldest first, drawn left to right
+  const hi = Math.max(...chron.flatMap((r) => [Math.abs(r.epsActual!), Math.abs(r.epsEstimate!)]), 0.01);
+  const daysTo = next ? Math.round((Date.parse(`${next.date}T12:00:00Z`) - Date.now()) / 86400e3) : null;
+  return (
+    <section className="card">
+      <div className="card-head"><div>
+        <h2>לוח דוחות רבעוניים</h2>
+        {done.length > 0 && <p className="muted small">הרווח למניה עבר את התחזית ב-<strong className="num">{beats}</strong> מתוך <span className="num">{done.length}</span> הדוחות האחרונים</p>}
+      </div></div>
+
+      {next && (
+        <div className="er-next">
+          <div>
+            <div className="tile-label">הדוח הבא</div>
+            <div className="er-next-date">{longDay(next.date)}</div>
+            <div className="muted small">{hourName(next.hour)}{daysTo !== null && daysTo >= 0 ? ` · ${daysTo === 0 ? "היום" : daysTo === 1 ? "מחר" : `בעוד ${daysTo} ימים`}` : ""}</div>
+          </div>
+          <div><div className="tile-label">צפי רווח למניה</div><div className="er-next-num num">{eps(next.epsEstimate)}</div></div>
+          {next.revenueEstimate != null && <div><div className="tile-label">צפי הכנסות</div><div className="er-next-num num">${compact(next.revenueEstimate)}</div></div>}
+        </div>
+      )}
+
+      {chron.length > 0 && (
+        <div className="er-bars" dir="ltr" role="img" aria-label={chron.map((r) => `${quarterName(r)}: צפי ${eps(r.epsEstimate)}, בפועל ${eps(r.epsActual)}`).join("; ")}>
+          {chron.map((r) => {
+            const beat = r.epsActual! >= r.epsEstimate!;
+            return (
+              <div className="er-col" key={`${r.year}-${r.quarter}`}>
+                <div className="er-pair">
+                  <i className="er-est" style={{ height: `${(Math.abs(r.epsEstimate!) / hi) * 100}%` }} title={`צפי ${eps(r.epsEstimate)}`} />
+                  <i className={`er-act${beat ? " beat" : " miss"}`} style={{ height: `${(Math.abs(r.epsActual!) / hi) * 100}%` }} title={`בפועל ${eps(r.epsActual)}`} />
+                </div>
+                <div className="er-val num">{eps(r.epsActual)}</div>
+                <div className="muted small">{quarterName(r)}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {chron.length > 0 && <div className="an-legend er-legend"><span><i className="sw er-est" />צפי האנליסטים</span><span><i className="sw er-act beat" />בפועל, מעל הצפי</span><span><i className="sw er-act miss" />בפועל, מתחת לצפי</span></div>}
+
+      {reports.length > 0 && (
+        <div className="table-wrap">
+          <table className="er-table">
+            <thead><tr><th>רבעון</th><th>תאריך הדוח</th><th>רווח למניה: צפי</th><th>בפועל</th><th>הפתעה</th><th>הכנסות: צפי / בפועל</th><th>המניה ביום שאחרי</th></tr></thead>
+            <tbody>
+              {reports.map((r) => {
+                const surprise = r.epsActual !== null && r.epsEstimate ? (r.epsActual - r.epsEstimate) / Math.abs(r.epsEstimate) : null;
+                return (
+                  <tr key={`${r.year}-${r.quarter}`}>
+                    <td>{quarterName(r)}</td>
+                    <td>{r.date ? <>{longDay(r.date)}{r.hour ? <small className="muted"> · {hourName(r.hour)}</small> : null}</> : <span className="muted">—</span>}</td>
+                    <td className="num">{eps(r.epsEstimate)}</td>
+                    <td className="num"><strong>{eps(r.epsActual)}</strong></td>
+                    <td className={`num pf${tone(surprise)}`}>{surprise === null ? "—" : signedPct(surprise)}</td>
+                    <td className="num">{r.revenueActual !== null ? <>{r.revenueEstimate !== null ? `$${compact(r.revenueEstimate)} / ` : ""}<strong>${compact(r.revenueActual)}</strong></> : "—"}</td>
+                    <td className={`num pf${tone(r.move)}`}>{r.move === null ? "—" : signedPct(r.move)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="note small">נתונים מ-Finnhub. תאריך הדוח, ההכנסות ותגובת המניה ידועים רק לדוחות האחרונים. מידע בלבד, לא המלצה.</p>
+    </section>
   );
 }
 

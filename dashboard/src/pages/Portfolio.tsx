@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { portfolio, realReturn, type Account, type Position, type Trade } from "../lib/portfolio";
-import { fetchDaily, type DailyValue, type Market } from "../lib/api";
+import { isDeposit, portfolio, realReturn, type Account, type CashTx, type Position, type Trade } from "../lib/portfolio";
+import { fetchCashTx, fetchDaily, fetchSparks, type DailyValue, type Market, type Sparks } from "../lib/api";
+import { CARD_STYLES, HoldingCards, type CardStyle } from "../components/HoldingCards";
 import { PriceChart } from "./Stock";
 import { money, pct } from "../lib/format";
 import { longDay, relativeHe } from "../lib/time";
@@ -74,8 +75,26 @@ export function ValueHistory({ base, load = fetchDaily }: { base: string; load?:
   );
 }
 
+// The portfolio world's sections (the bar at the bottom on a phone, at the top on a computer).
+export const PF_TABS = [
+  { key: "home", label: "התיק" },
+  { key: "trades", label: "עסקאות" },
+  { key: "news", label: "חדשות" },
+  { key: "analytics", label: "אנליטיקס" },
+  { key: "indices", label: "מדדים" },
+] as const;
+export type PfTab = (typeof PF_TABS)[number]["key"];
+
+const readStyle = (): CardStyle => { try { const v = Number(new URLSearchParams(location.search).get("style") ?? localStorage.getItem("cardStyle")); return (CARD_STYLES.some((s) => s.key === v) ? v : 1) as CardStyle; } catch { return 1; } };
+const saveStyle = (v: CardStyle) => { try { localStorage.setItem("cardStyle", String(v)); } catch { /* ignore */ } };
+const txLabel = (type: string) => /deposit|withdraw/i.test(type) ? "הפקדה / משיכה" : /withholding/i.test(type) ? "מס במקור" : /dividend/i.test(type) ? "דיבידנד"
+  : /interest/i.test(type) ? "ריבית" : /fee|commission/i.test(type) ? "עמלה" : type;
+
 // The owners' IBKR portfolio, read-only. Holdings come from IBKR once a day; prices move during US market hours.
-export function Portfolio({ positions, account, onOpen, market, todayTrades = [], loadDaily = fetchDaily }: { positions: Position[]; account: Account | null; onOpen?: (conid: string) => void; market?: Market | null; todayTrades?: Trade[]; loadDaily?: () => Promise<DailyValue[]> }) {
+export function Portfolio({ section = "home", positions, account, onOpen, market, todayTrades = [], loadDaily = fetchDaily, loadSparks = fetchSparks, loadCashTx = fetchCashTx }: {
+  section?: PfTab; positions: Position[]; account: Account | null; onOpen?: (conid: string) => void; market?: Market | null; todayTrades?: Trade[];
+  loadDaily?: () => Promise<DailyValue[]>; loadSparks?: () => Promise<Sparks>; loadCashTx?: () => Promise<CashTx[]>;
+}) {
   const p = portfolio(positions, account);
   const base = account?.base ?? "USD";
   const cash = moneyIn(base);
@@ -83,6 +102,23 @@ export function Portfolio({ positions, account, onOpen, market, todayTrades = []
   const signedPct = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + pct(Math.abs(n));
   const tone = (n: number | null) => (n === null || n === 0 ? "" : n > 0 ? " up" : " down");
   const arrow = (n: number) => (n > 0 ? "▲" : n < 0 ? "▼" : "•");
+
+  const [style, setStyle] = useState<CardStyle>(readStyle);
+  const [sparks, setSparks] = useState<Sparks | null>(null);
+  const symbols = p.holdings.map((h) => h.symbol).sort().join(",");
+  useEffect(() => {
+    if (section !== "home" || !symbols) return;
+    let on = true;
+    loadSparks().then((s) => { if (on) setSparks(s); }).catch(() => { if (on) setSparks({}); });
+    return () => { on = false; };
+  }, [section, symbols, loadSparks]);
+  const [tx, setTx] = useState<CashTx[] | null>(null);
+  useEffect(() => {
+    if (section !== "trades" && section !== "analytics") return;
+    let on = true;
+    loadCashTx().then((t) => { if (on) setTx(t); }).catch(() => { if (on) setTx([]); });
+    return () => { on = false; };
+  }, [section, loadCashTx]);
 
   if (!account?.syncedAt && !positions.length) {
     return (
@@ -97,6 +133,162 @@ export function Portfolio({ positions, account, onOpen, market, todayTrades = []
   }
 
   const live = p.quoteAt !== null && Date.now() - p.quoteAt < LIVE_MS;
+  const errors = <>
+    {account?.syncError && <p className="alert alert-error" dir="auto">⚠ הסנכרון האחרון מול IBKR נכשל, מוצגות האחזקות האחרונות שהתקבלו: {account.syncError}</p>}
+    {account?.quoteError && <p className="alert alert-error" dir="auto">⚠ עדכון המחירים האחרון נכשל: {account.quoteError}</p>}
+  </>;
+
+  if (section === "indices") {
+    return (
+      <div className="stack">
+        <h2 className="section-title">המדדים בארה״ב</h2>
+        {market && market.indices.length > 0 ? <>
+          <div className="indices">
+            {market.indices.map((ix) => {
+              const d = ix.prevClose ? ix.price / ix.prevClose - 1 : null;
+              return (
+                <div className="tile index-tile" key={ix.symbol}>
+                  <div className="tile-label"><bdi>{ix.name}</bdi></div>
+                  <div className="tile-value num">{ix.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                  <div className={`delta num pf${tone(d)}`}>{d === null || !ix.prevClose ? "—" : <>{arrow(d)} {signedPct(d)} <span className="muted">({(ix.price - ix.prevClose > 0 ? "+" : "−") + Math.abs(ix.price - ix.prevClose).toLocaleString("en-US", { maximumFractionDigits: 2 })})</span></>}</div>
+                  <IndexLine points={ix.points} base={ix.prevClose} down={d !== null && d < 0} />
+                </div>
+              );
+            })}
+          </div>
+          {market.indices[0].at !== null && <p className="muted small indices-cap">שינוי מול הסגירה הקודמת, מעודכן {relativeHe(market.indices[0].at)}. מתעדכן כל 2 דקות כשהעמוד פתוח.</p>}
+        </> : <section className="card"><p className="muted">{market ? "המדדים לא התקבלו כרגע." : "טוען את המדדים…"}</p></section>}
+      </div>
+    );
+  }
+
+  if (section === "news") {
+    return (
+      <div className="stack">
+        <section className="card">
+          <h2>חדשות השוק</h2>
+          {market && market.news.length > 0 ? (
+            <ul className="news">
+              {market.news.map((x) => (
+                <li key={x.url}>
+                  <a href={x.url} target="_blank" rel="noopener noreferrer" dir="ltr">{x.headline}</a>
+                  <small className="muted">{x.source}{x.at ? ` · ${relativeHe(x.at)}` : ""}</small>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="muted">{market ? "אין כרגע כותרות." : "טוען…"}</p>}
+        </section>
+        <p className="note small">חדשות על מניה מסוימת מופיעות בעמוד שלה: לחיצה על כרטיס בלשונית "התיק".</p>
+      </div>
+    );
+  }
+
+  if (section === "trades") {
+    const list = (tx ?? []).slice().sort((a, b) => b.day.localeCompare(a.day));
+    const sum = (f: (t: CashTx) => boolean) => Math.round(list.filter(f).reduce((s, t) => s + t.amountBase, 0) * 100) / 100;
+    const deposited = sum((t) => isDeposit(t.type));
+    const dividends = sum((t) => /dividend|withholding/i.test(t.type));
+    return (
+      <div className="stack">
+        <section className="card">
+          <h2>עסקאות היום</h2>
+          {todayTrades.length ? <>
+            <ul className="trades">
+              {todayTrades.map((t) => (
+                <li key={t.execId}>
+                  <span className={`chip-soft day${t.quantity < 0 ? " down" : " up"}`}>{t.quantity < 0 ? "מכירה" : "קנייה"}</span>
+                  <bdi className="sym">{t.symbol}</bdi>
+                  <span className="num">{qty(Math.abs(t.quantity))} × {cash(t.price)}</span>
+                  {t.tradeTime && <span className="muted small">{t.tradeTime.slice(0, 5)} שעון ניו יורק</span>}
+                </li>
+              ))}
+            </ul>
+            <p className="muted small">כבר נכללות באחזקות ובמזומן. מחר בבוקר הדוח היומי של IBKR יחליף אותן.</p>
+          </> : <p className="muted">לא היו עסקאות היום. עסקה מופיעה כאן תוך כמה דקות.</p>}
+        </section>
+
+        <section className="cash-stats">
+          <div className="tile"><div className="tile-label">הופקד בסך הכול</div><div className="tile-value num">{tx ? cash(deposited) : "…"}</div><div className="delta muted">הפקדות פחות משיכות</div></div>
+          <div className="tile"><div className="tile-label">דיבידנדים נטו</div><div className={`tile-value num pf${tone(dividends)}`}>{tx ? signed(dividends) : "…"}</div><div className="delta muted">אחרי מס במקור</div></div>
+          <div className="tile"><div className="tile-label">שווי התיק היום</div><div className="tile-value num">{cash(p.total)}</div><div className="delta muted">{tx && deposited ? <>מול <span className="num">{cash(deposited)}</span> שהופקדו</> : " "}</div></div>
+        </section>
+
+        <section className="card">
+          <h2>תנועות כספים</h2>
+          {!tx ? <p className="muted">טוען…</p> : !list.length ? <p className="muted">אין עדיין תנועות.</p> : (
+            <div className="table-wrap">
+              <table className="holdings">
+                <thead><tr><th>תאריך</th><th>סוג</th><th>נייר</th><th>סכום</th><th>במטבע הבסיס</th></tr></thead>
+                <tbody>
+                  {list.map((t) => (
+                    <tr key={t.id}>
+                      <td>{longDay(t.day)}</td>
+                      <td>{txLabel(t.type)}</td>
+                      <td dir="ltr">{t.symbol ?? "—"}</td>
+                      <td className="num" dir="ltr">{t.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} {t.currency}</td>
+                      <td className={`num pf${tone(t.amountBase)}`}>{signed(t.amountBase)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="muted small">מתוך הדוח היומי של IBKR: הפקדות ומשיכות, דיבידנדים, מס שנוכה, ריבית ועמלות. תנועה מופיעה כאן למחרת.</p>
+        </section>
+      </div>
+    );
+  }
+
+  if (section === "analytics") {
+    const byPnl = p.holdings.filter((h) => h.pnl !== null).sort((a, b) => b.pnl! - a.pnl!);
+    const maxAbs = Math.max(...byPnl.map((h) => Math.abs(h.pnl!)), 1);
+    const divBy = new Map<string, number>();
+    for (const t of tx ?? []) if (t.symbol && /dividend|withholding/i.test(t.type)) divBy.set(t.symbol, (divBy.get(t.symbol) ?? 0) + t.amountBase);
+    return (
+      <div className="stack">
+        <ValueHistory base={base} load={loadDaily} />
+        <section className="card">
+          <h2>חלוקת התיק</h2>
+          <div className="alloc">
+            {p.holdings.map((h) => (
+              <div className="alloc-row" key={h.conid}>
+                <bdi className="sym">{h.symbol}</bdi>
+                <div className="alloc-bar"><span style={{ width: `${h.weight * 100}%` }} /></div>
+                <span className="num">{pct(h.weight)}</span>
+                <span className="num muted">{cash(h.value)}</span>
+              </div>
+            ))}
+            {p.total > 0 && <div className="alloc-row"><span className="muted">מזומן</span><div className="alloc-bar cash"><span style={{ width: `${Math.max(0, p.cash / p.total) * 100}%` }} /></div><span className="num">{pct(Math.max(0, p.cash / p.total))}</span><span className="num muted">{cash(p.cash)}</span></div>}
+          </div>
+          <p className="muted small">המשקל של כל נייר מתוך הסכום המושקע בניירות. שורת המזומן היא מתוך כל שווי התיק.</p>
+        </section>
+        <section className="card">
+          <h2>מה הרוויח ומה הפסיד</h2>
+          <div className="contrib">
+            {byPnl.map((h) => (
+              <div className="contrib-row" key={h.conid}>
+                <bdi className="sym">{h.symbol}</bdi>
+                <div className="contrib-track" dir="ltr">
+                  <span className={h.pnl! >= 0 ? "pos" : "neg"} style={{ width: `${(Math.abs(h.pnl!) / maxAbs) * 50}%`, [h.pnl! >= 0 ? "left" : "right"]: "50%" }} />
+                </div>
+                <span className={`num pf${tone(h.pnl)}`}>{signed(h.pnl!)}</span>
+              </div>
+            ))}
+          </div>
+          <p className="muted small">רווח או הפסד לא ממומש של כל נייר מול מחיר הקנייה, לפי המחיר העדכני.</p>
+        </section>
+        {divBy.size > 0 && (
+          <section className="card">
+            <h2>דיבידנדים שהתקבלו</h2>
+            <ul className="trades">
+              {[...divBy.entries()].sort((a, b) => b[1] - a[1]).map(([s, v]) => <li key={s}><bdi className="sym">{s}</bdi><span className="num pf up">{signed(Math.round(v * 100) / 100)}</span><span className="muted small">נטו, אחרי מס במקור</span></li>)}
+            </ul>
+          </section>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="stack">
       <section className="wallet">
@@ -131,90 +323,26 @@ export function Portfolio({ positions, account, onOpen, market, todayTrades = []
         </div>
       </section>
 
-      {market && market.indices.length > 0 && (
-        <section>
-          <h2 className="section-title">המדדים בארה״ב</h2>
-          <div className="indices">
-            {market.indices.map((ix) => {
-              const d = ix.prevClose ? ix.price / ix.prevClose - 1 : null;
-              return (
-                <div className="tile index-tile" key={ix.symbol}>
-                  <div className="tile-label"><bdi>{ix.name}</bdi></div>
-                  <div className="tile-value num">{ix.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                  <div className={`delta num pf${tone(d)}`}>{d === null || !ix.prevClose ? "—" : <>{arrow(d)} {signedPct(d)} <span className="muted">({(ix.price - ix.prevClose > 0 ? "+" : "−") + Math.abs(ix.price - ix.prevClose).toLocaleString("en-US", { maximumFractionDigits: 2 })})</span></>}</div>
-                  <IndexLine points={ix.points} base={ix.prevClose} down={d !== null && d < 0} />
-                </div>
-              );
-            })}
-          </div>
-          {market.indices[0].at !== null && <p className="muted small indices-cap">שינוי מול הסגירה הקודמת, מעודכן {relativeHe(market.indices[0].at)}</p>}
-        </section>
-      )}
-
-      <section className="card table-wrap">
-        <table className="holdings">
-          <thead>
-            <tr><th>נייר</th><th>כמות</th><th>מחיר</th><th>היום</th><th>רווח היום</th><th>שווי</th><th>רווח / הפסד</th><th>משקל</th></tr>
-          </thead>
-          <tbody>
-            {p.holdings.map((h) => (
-              <tr key={h.conid} className={onOpen ? "row-link" : undefined} onClick={onOpen ? () => onOpen(h.conid) : undefined}>
-                <td className="pf-name">{onOpen ? <button className="link" dir="ltr" onClick={(e) => { e.stopPropagation(); onOpen(h.conid); }} aria-label={`פתיחת העמוד של ${h.symbol}`}><strong>{h.symbol}</strong></button> : <strong dir="ltr">{h.symbol}</strong>}<small dir="ltr">{h.description}</small></td>
-                <td className="num">{qty(h.quantity)}</td>
-                <td className="num" title={h.quoted ? undefined : "מחיר הסגירה האחרון מ-IBKR (אין מחיר חי לנייר הזה)"}>{h.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{h.quoted ? "" : " *"}</td>
-                <td className={`num pf${tone(h.dayPct)}`}>{h.dayPct === null ? "—" : signedPct(h.dayPct)}</td>
-                <td className={`num pf${tone(h.dayChange)}`}>{h.dayChange === null ? "—" : signed(h.dayChange)}</td>
-                <td className="num"><strong>{cash(h.value)}</strong></td>
-                <td className={`num pf${tone(h.pnl)}`}>{h.pnl === null ? "—" : <>{signed(h.pnl)}{h.pnlPct !== null && <small> {signedPct(h.pnlPct)}</small>}</>}</td>
-                <td className="num">{pct(h.weight)}</td>
-              </tr>
-            ))}
-            {!p.holdings.length && <tr><td colSpan={8} className="muted empty">אין אחזקות פתוחות.</td></tr>}
-          </tbody>
-        </table>
-      </section>
-
-      <ValueHistory base={base} load={loadDaily} />
-
-      {market && market.news.length > 0 && (
-        <section className="card">
-          <h2>חדשות השוק</h2>
-          <ul className="news">
-            {market.news.map((x) => (
-              <li key={x.url}>
-                <a href={x.url} target="_blank" rel="noopener noreferrer" dir="ltr">{x.headline}</a>
-                <small className="muted">{x.source}{x.at ? ` · ${relativeHe(x.at)}` : ""}</small>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {todayTrades.length > 0 && (
-        <section className="card">
-          <h2>עסקאות היום</h2>
-          <ul className="trades">
-            {todayTrades.map((t) => (
-              <li key={t.execId}>
-                <span className={`chip-soft day${t.quantity < 0 ? " down" : " up"}`}>{t.quantity < 0 ? "מכירה" : "קנייה"}</span>
-                <bdi className="sym">{t.symbol}</bdi>
-                <span className="num">{qty(Math.abs(t.quantity))} × {cash(t.price)}</span>
-                {t.tradeTime && <span className="muted small">{t.tradeTime.slice(0, 5)} שעון ניו יורק</span>}
-              </li>
-            ))}
-          </ul>
-          <p className="muted small">כבר נכללות באחזקות ובמזומן למעלה. מחר בבוקר הדוח היומי של IBKR יחליף אותן.</p>
-        </section>
-      )}
+      <div className="pf-head">
+        <h2 className="section-title">האחזקות</h2>
+      </div>
+      <HoldingCards holdings={p.holdings} sparks={sparks} style={style} money={cash} onOpen={onOpen} />
+      <div className="card-style">
+        <span className="muted small">עיצוב הכרטיסים:</span>
+        <div className="segmented" role="radiogroup" aria-label="עיצוב הכרטיסים">
+          {CARD_STYLES.map((s) => (
+            <button key={s.key} role="radio" aria-checked={style === s.key} className={style === s.key ? "seg active" : "seg"} onClick={() => { setStyle(s.key); saveStyle(s.key); }}>{s.key}. {s.label}</button>
+          ))}
+        </div>
+      </div>
 
       <p className="note small">
-        לחיצה על נייר פותחת את העמוד שלו. האחזקות והמזומן מגיעים מ-IBKR פעם ביום{account?.reportDate ? ` (מעודכן לסוף יום ${longDay(account.reportDate)})` : ""}, ועסקאות של היום נוספות עליהן תוך כמה דקות.
+        לחיצה על כרטיס פותחת את העמוד של הנייר, עם הגרף, החדשות ולוח הדוחות. האחזקות והמזומן מגיעים מ-IBKR פעם ביום{account?.reportDate ? ` (מעודכן לסוף יום ${longDay(account.reportDate)})` : ""}, ועסקאות של היום נוספות עליהן תוך כמה דקות.
         המחירים מתעדכנים כל 2 דקות בשעות המסחר בארה״ב ממקור מחירים ציבורי, ועשויים להיות שונים מעט ממה שמוצג ב-IBKR.
         {p.unquoted > 0 && " * נייר בלי מחיר חי מוצג לפי מחיר הסגירה האחרון."}
         {" "}תצוגה בלבד, אי אפשר לבצע מכאן פעולות.
       </p>
-      {account?.syncError && <p className="alert alert-error" dir="auto">⚠ הסנכרון האחרון מול IBKR נכשל, מוצגות האחזקות האחרונות שהתקבלו: {account.syncError}</p>}
-      {account?.quoteError && <p className="alert alert-error" dir="auto">⚠ עדכון המחירים האחרון נכשל: {account.quoteError}</p>}
+      {errors}
     </div>
   );
 }
