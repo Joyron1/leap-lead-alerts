@@ -616,61 +616,34 @@ tr.row-link:hover td { background: var(--series-wash); }
 .ret-tiles .tile-value { font-size: 20px; }
 
 /* ---------- holding cards carousel ---------- */
-.hc-wrap { position: relative; }
+.hc-wrap { position: relative; min-width: 0; max-width: 100%; }
 .hc-nav { position: absolute; top: -40px; inset-inline-end: 0; display: flex; gap: 6px; }
 .hc-row-scroll { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 2px 2px 10px; scrollbar-width: thin; overscroll-behavior-x: contain; }
 .hc-card { flex: 0 0 min(300px, 82vw); scroll-snap-align: start; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; position: relative; overflow: hidden; transition: border-color .15s, transform .15s; }
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; position: relative; overflow: hidden; transition: border-color .15s; }
 .hc-card:hover { border-color: var(--series); }
 .hc-card:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
 .hc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.hc-id { min-width: 0; }
 .hc-sym { font-size: 18px; letter-spacing: .02em; }
-.hc-name { font-size: 11.5px; max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hc-px { text-align: end; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-weight: 600; }
+.hc-name { font-size: 11.5px; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-px { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; font-weight: 700; font-size: 18px; }
+.hc-weight-box { display: flex; flex-direction: column; align-items: center; gap: 0; flex: none; }
+.hc-ring { width: 58px; height: 58px; }
+.hc-ring-bg { fill: none; stroke: var(--grid); stroke-width: 6; }
+.hc-ring-fg { fill: none; stroke: var(--series); stroke-width: 6; stroke-linecap: round; }
+.hc-ring text { font-size: 13px; font-weight: 700; fill: var(--ink); font-family: var(--mono); }
 .hc-spark { width: 100%; display: block; --pc: var(--good); }
 .hc-spark.down { --pc: var(--bad); }
 .hc-spark.empty { display: grid; place-items: center; border: 1px dashed var(--border); border-radius: 8px; }
 .hc-line { fill: none; stroke: var(--pc); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .hc-area { fill: var(--pc); opacity: .12; }
-.hc-month { margin-top: -4px; }
-.hc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 0; }
-.hc-grid dt { font-size: 11px; color: var(--muted); }
-.hc-grid dd { margin: 0; font-weight: 600; }
-.hc-grid small { font-weight: 400; }
-.hc-weight { height: 5px; border-radius: 3px; background: var(--grid); overflow: hidden; }
-.hc-weight span { display: block; height: 100%; background: var(--series); border-radius: 3px; }
-.hc-big { font-size: 26px; font-weight: 800; letter-spacing: -0.01em; font-family: var(--mono); }
-.hc-sub { margin-top: -6px; font-weight: 600; }
-.hc-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; flex-wrap: wrap; }
-.hc-row { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; border-top: 1px solid var(--grid); }
-.hc-label { font-size: 11px; }
-/* 2: the month's line fills the lower half of the card */
-.hc-card.hc-s2 { padding-bottom: 12px; min-height: 270px; }
-.hc-s2 .hc-bleed { margin: 0 -16px; flex: 1; display: flex; align-items: flex-end; }
-.hc-s2 .hc-spark { height: 110px; }
-.hc-s2 .hc-big { font-size: 30px; }
-/* 3: minimal, monogram */
-.hc-mono { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font-weight: 800; font-size: 13px;
-  background: var(--series-wash); color: var(--series); letter-spacing: .02em; }
-.hc-s3 .hc-big { font-size: 22px; }
-/* 4: profit first, coloured band, weight ring */
-.hc-card.hc-s4 { padding-top: 0; }
-.hc-band { margin: 0 -16px 4px; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; background: var(--grid); }
-.hc-band.up { background: color-mix(in srgb, var(--good) 16%, transparent); }
-.hc-band.down { background: color-mix(in srgb, var(--bad) 16%, transparent); }
-.hc-band .hc-name { color: var(--ink-2); }
-.hc-ring { width: 54px; height: 54px; flex: none; }
-.hc-ring-bg { fill: none; stroke: var(--grid); stroke-width: 6; }
-.hc-ring-fg { fill: none; stroke: var(--series); stroke-width: 6; stroke-linecap: round; }
-.hc-ring text { font-size: 13px; font-weight: 700; fill: var(--ink); font-family: var(--mono); }
-.hc-s4 .hc-big { font-size: 28px; }
-/* 5: details table + the month's range */
 .hc-range { margin-top: 2px; }
+.hc-card .range-ends { font-size: 11px; margin-top: 0; font-weight: 400; }
 .hc-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .hc-table th { text-align: start; font-weight: 400; color: var(--muted); padding: 4px 0; }
 .hc-table td { text-align: end; padding: 4px 0; }
 .hc-table tr + tr { border-top: 1px solid var(--grid); }
-.card-style { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* ---------- portfolio sections bar ---------- */
 .pf-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

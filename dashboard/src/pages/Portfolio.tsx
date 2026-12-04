@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { isDeposit, portfolio, realReturn, type Account, type CashTx, type Position, type Trade } from "../lib/portfolio";
 import { fetchCashTx, fetchDaily, fetchSparks, type DailyValue, type Market, type Sparks } from "../lib/api";
-import { CARD_STYLES, HoldingCards, type CardStyle } from "../components/HoldingCards";
+import { HoldingCards } from "../components/HoldingCards";
 import { PriceChart } from "./Stock";
 import { money, pct } from "../lib/format";
 import { longDay, relativeHe } from "../lib/time";
@@ -85,8 +85,6 @@ export const PF_TABS = [
 ] as const;
 export type PfTab = (typeof PF_TABS)[number]["key"];
 
-const readStyle = (): CardStyle => { try { const v = Number(new URLSearchParams(location.search).get("style") ?? localStorage.getItem("cardStyle")); return (CARD_STYLES.some((s) => s.key === v) ? v : 1) as CardStyle; } catch { return 1; } };
-const saveStyle = (v: CardStyle) => { try { localStorage.setItem("cardStyle", String(v)); } catch { /* ignore */ } };
 const txLabel = (type: string) => /deposit|withdraw/i.test(type) ? "הפקדה / משיכה" : /withholding/i.test(type) ? "מס במקור" : /dividend/i.test(type) ? "דיבידנד"
   : /interest/i.test(type) ? "ריבית" : /fee|commission/i.test(type) ? "עמלה" : type;
 
@@ -103,7 +101,6 @@ export function Portfolio({ section = "home", positions, account, onOpen, market
   const tone = (n: number | null) => (n === null || n === 0 ? "" : n > 0 ? " up" : " down");
   const arrow = (n: number) => (n > 0 ? "▲" : n < 0 ? "▼" : "•");
 
-  const [style, setStyle] = useState<CardStyle>(readStyle);
   const [sparks, setSparks] = useState<Sparks | null>(null);
   const symbols = p.holdings.map((h) => h.symbol).sort().join(",");
   useEffect(() => {
@@ -326,15 +323,7 @@ export function Portfolio({ section = "home", positions, account, onOpen, market
       <div className="pf-head">
         <h2 className="section-title">האחזקות</h2>
       </div>
-      <HoldingCards holdings={p.holdings} sparks={sparks} style={style} money={cash} onOpen={onOpen} />
-      <div className="card-style">
-        <span className="muted small">עיצוב הכרטיסים:</span>
-        <div className="segmented" role="radiogroup" aria-label="עיצוב הכרטיסים">
-          {CARD_STYLES.map((s) => (
-            <button key={s.key} role="radio" aria-checked={style === s.key} className={style === s.key ? "seg active" : "seg"} onClick={() => { setStyle(s.key); saveStyle(s.key); }}>{s.key}. {s.label}</button>
-          ))}
-        </div>
-      </div>
+      <HoldingCards holdings={p.holdings} sparks={sparks} money={cash} onOpen={onOpen} />
 
       <p className="note small">
         לחיצה על כרטיס פותחת את העמוד של הנייר, עם הגרף, החדשות ולוח הדוחות. האחזקות והמזומן מגיעים מ-IBKR פעם ביום{account?.reportDate ? ` (מעודכן לסוף יום ${longDay(account.reportDate)})` : ""}, ועסקאות של היום נוספות עליהן תוך כמה דקות.
