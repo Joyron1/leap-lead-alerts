@@ -171,6 +171,11 @@ const at = applyTrades([basePos("1", "BB", 111.3955, 500), basePos("2", "NVDA", 
 eq("trades: a sold-out position disappears, a new buy appears, a partial sale keeps average cost",
   at.positions.map((p) => [p.symbol, r2(p.quantity), r2(p.costBasis)]), [["NVDA", 5, 750], ["AMD", 2, 400]]);
 eq("trades: cash takes each trade's net cash", r2(at.account?.cash ?? null), r2(1000 + 449 + 51.28 - 401 + 899));
+const ph = { ...basePos("9", "AMD", 0, 0), closePrice: 200, lastPrice: 210, prevClose: 190, quoteAt: 1 };
+const withPh = applyTrades([basePos("2", "NVDA", 10, 1500), ph], acct, tc.map(toTrade)).positions.find((p) => p.symbol === "AMD");
+eq("trades: a stock bought today keeps its live quote, and today's change is against the purchase price",
+  [withPh?.quantity, withPh?.lastPrice, withPh?.prevClose], [2, 210, 200]);
+eq("trades: a placeholder without trades is not shown", applyTrades([ph], { ...acct, reportDate: "2026-12-04" }, []).positions.length, 0);
 eq("trades: the next statement covers that day, so nothing is applied twice",
   applyTrades([basePos("2", "NVDA", 5, 750)], { ...acct, reportDate: "2026-12-04" }, tc.map(toTrade)).applied.length, 0);
 

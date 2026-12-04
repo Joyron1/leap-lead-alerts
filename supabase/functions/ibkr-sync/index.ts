@@ -26,7 +26,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk";
-import { parseFlexReply, parseFlexStatement, parseTradeConfirms, quoteSymbol, type FlexStatement } from "../_shared/flex.ts";
+import { parseFlexReply, parseFlexStatement, parseTradeConfirms, quoteSymbol, type FlexStatement, type FlexTrade } from "../_shared/flex.ts";
 
 const FLEX_TOKEN = Deno.env.get("IBKR_FLEX_TOKEN") ?? "";
 const FLEX_QUERY = Deno.env.get("IBKR_FLEX_QUERY_ID") ?? "";
@@ -116,7 +116,28 @@ async function syncTrades(dry: boolean) {
   const old = new Date(Date.now() - 14 * 86400e3).toISOString().slice(0, 10);
   await supabase.from("ibkr_trades").delete().lt("trade_date", old);
   await supabase.from("ibkr_account").update({ trades_error: null, trades_at: now }).eq("id", 1);
-  return { trades: trades.length };
+
+  // A stock bought today that the statement does not hold yet gets a placeholder row with quantity 0, so the
+  // quote job prices it and its page opens. The dashboard adds today's quantity from the trades; the next
+  // statement overwrites the row (or deletes it, when it was sold again the same day).
+  const { data: acc } = await supabase.from("ibkr_account").select("report_date").eq("id", 1).maybeSingle();
+  const since = (acc as { report_date: string | null } | null)?.report_date;
+  const { data: held } = await supabase.from("ibkr_positions").select("conid");
+  const heldIds = new Set(((held ?? []) as { conid: string }[]).map((r) => r.conid));
+  const fresh = new Map<string, FlexTrade>();
+  for (const t of trades) {
+    if (since && t.trade_date > since && t.quantity > 0 && !heldIds.has(t.conid) && quoteSymbol(t)) fresh.set(t.conid, t);
+  }
+  if (fresh.size) {
+    const rows = [...fresh.values()].map((t) => ({
+      conid: t.conid, symbol: t.symbol, description: t.description, asset_class: t.asset_class, currency: t.currency,
+      quantity: 0, multiplier: t.multiplier, cost_basis: 0, close_price: t.price, fx_to_base: 1, report_date: null, updated_at: now,
+    }));
+    const { error } = await supabase.from("ibkr_positions").insert(rows);
+    if (error) throw new Error(`placeholder positions: ${error.message}`);
+    await refreshQuotes();
+  }
+  return { trades: trades.length, new_holdings: [...fresh.values()].map((t) => t.symbol) };
 }
 
 // ---------- quotes ----------

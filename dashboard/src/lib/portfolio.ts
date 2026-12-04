@@ -41,12 +41,15 @@ export function applyTrades(positions: Position[], account: Account | null, trad
   const since = account?.reportDate;
   const applied = since ? trades.filter((t) => t.tradeDate > since)
     .sort((a, b) => (a.tradeDate + (a.tradeTime ?? "")).localeCompare(b.tradeDate + (b.tradeTime ?? ""))) : [];
-  if (!applied.length) return { positions, account, applied };
+  // Quantity 0 = a placeholder for a stock bought today (it carries the live quote), real only with its trades.
+  if (!applied.length) return { positions: positions.filter((p) => Math.abs(p.quantity) > 1e-9), account, applied };
   const base = account?.base ?? "USD";
   const byConid = new Map(positions.map((p) => [p.conid, { ...p }]));
   let cash = account?.cash ?? null;
+  const newToday = new Set<string>();
   for (const t of applied) {
     const p = byConid.get(t.conid);
+    if (!p || p.quantity === 0) newToday.add(t.conid);
     if (p) {
       const before = p.quantity;
       p.quantity = before + t.quantity;
@@ -65,7 +68,9 @@ export function applyTrades(positions: Position[], account: Account | null, trad
     if (cash !== null && t.currency === base) cash += t.netCash ?? -t.quantity * t.price * t.multiplier;
   }
   return {
-    positions: [...byConid.values()].filter((p) => Math.abs(p.quantity) > 1e-9),
+    positions: [...byConid.values()].filter((p) => Math.abs(p.quantity) > 1e-9).map((p) =>
+      // Bought today from nothing: today's change is against the purchase price, not yesterday's close.
+      newToday.has(p.conid) && p.costBasis !== null ? { ...p, prevClose: p.costBasis / (p.quantity * p.multiplier) } : p),
     account: account && { ...account, cash },
     applied,
   };
