@@ -337,14 +337,14 @@ async function noteOk() {
 // Measured over the first 10 days: median gap between leads 28 min, p99 4.3h, longest 5.6h —
 // hence a 6h default, which would not have produced a single false alarm.
 const QUIET_HOURS_DEFAULT = 6;
-async function quietCheck() {
+async function quietCheck(): Promise<boolean> {   // true = the whole network is silent
   const hours = Number((await getState("quiet_alert_hours")) || QUIET_HOURS_DEFAULT);
-  if (!Number.isFinite(hours) || hours <= 0) return; // 0 disables the watchdog
+  if (!Number.isFinite(hours) || hours <= 0) return false; // 0 disables the watchdog
   const { data } = await supabase
     .from("leap_leads").select("client_ts").not("client_ts", "is", null)
     .order("client_ts", { ascending: false }).limit(1).maybeSingle();
   const last = data?.client_ts ? new Date(data.client_ts).getTime() : 0;
-  if (!last) return; // empty table: nothing to compare against
+  if (!last) return false; // empty table: nothing to compare against
 
   const st = JSON.parse((await getState("quiet_alert_state")) || "{}");
   const now = Date.now();
@@ -352,7 +352,7 @@ async function quietCheck() {
 
   if (idle >= hours) {
     // Repeat at most every 6h so a long outage does not become its own flood.
-    if (st.notified_at && now - st.notified_at < 6 * 3600e3) return;
+    if (st.notified_at && now - st.notified_at < 6 * 3600e3) return true;
     await tg([
       `🔕 <b>לא נכנסו לידים כבר ${idle.toFixed(1)} שעות</b>`,
       `הסף להתראה הוא ${hours} שעות, והפער הכי ארוך שנמדד עד היום היה 5.6 שעות.`,
@@ -361,10 +361,53 @@ async function quietCheck() {
       "אודיע כשלידים יחזרו להיכנס.",
     ].join("\n")).catch(() => {});
     await setState("quiet_alert_state", JSON.stringify({ notified_at: now, announced: true }));
+    return true;
   } else if (st.announced) {
     await tg(`🔔 <b>הלידים חזרו להיכנס.</b>\nהאחרון לפני ${idle.toFixed(1)} שעות.`).catch(() => {});
     await setState("quiet_alert_state", JSON.stringify({ recovered_at: now }));
   }
+  return false;
+}
+
+// ---------- per-site watchdog ----------
+// The network-wide watchdog cannot see one broken site while the others keep selling. Each busy site gets
+// its own alarm: silent for SITE_QUIET_FACTOR times its usual gap (60-day average), and at least a day.
+// Measured over 60 days (2026-12-04): the longest gap of every site with 60+ leads was 6-9 times its
+// average gap, so 10 times would not have produced a false alarm. Quieter sites are too irregular to judge.
+const SITE_MIN_LEADS = 60, SITE_WINDOW_DAYS = 60, SITE_QUIET_FACTOR = 10, SITE_QUIET_MIN_H = 24;
+async function siteQuietCheck(networkQuiet: boolean) {
+  const { data, error } = await supabase.rpc("site_lead_activity", { days: SITE_WINDOW_DAYS });
+  if (error) throw new Error(`site_lead_activity: ${error.message}`);
+  const rows = (data ?? []) as { domain: string; n: number; last_ts: string }[];
+  const st = JSON.parse((await getState("site_quiet_state")) || "{}") as Record<string, { notified_at: number }>;
+  const now = Date.now();
+  const site = (d: string) => esc(d.replace(/\.snaploans\.cash$/, ""));
+  let changed = false;
+  for (const r of rows) {
+    if (Number(r.n) < SITE_MIN_LEADS) continue;
+    const meanGapH = SITE_WINDOW_DAYS * 24 / Number(r.n);
+    const limitH = Math.max(SITE_QUIET_FACTOR * meanGapH, SITE_QUIET_MIN_H);
+    const idleH = (now - new Date(r.last_ts).getTime()) / 3600e3;
+    const prev = st[r.domain];
+    if (idleH >= limitH) {
+      // The whole network being silent is the network watchdog's message; one per day per site at most.
+      if (networkQuiet || (prev && now - prev.notified_at < 24 * 3600e3)) continue;
+      await tg([
+        `🔕 <b>${site(r.domain)}: אין לידים כבר ${idleH < 48 ? `${idleH.toFixed(0)} שעות` : `${(idleH / 24).toFixed(1)} ימים`}</b>`,
+        `בדרך כלל ליד מגיע משם כל ${meanGapH < 24 ? `${meanGapH.toFixed(0)} שעות` : `${(meanGapH / 24).toFixed(1)} ימים`} בממוצע (${r.n} לידים ב-${SITE_WINDOW_DAYS} ימים), והאתרים האחרים ממשיכים להביא לידים.`,
+        "",
+        `כדאי לפתוח את https://${esc(r.domain)} ולבדוק שהטופס נטען ושאפשר להתקדם בו.`,
+        "אודיע כשיגיע ממנו ליד.",
+      ].join("\n")).catch(() => {});
+      st[r.domain] = { notified_at: now };
+      changed = true;
+    } else if (prev) {
+      await tg(`🔔 <b>${site(r.domain)}: הלידים חזרו.</b>`).catch(() => {});
+      delete st[r.domain];
+      changed = true;
+    }
+  }
+  if (changed) await setState("site_quiet_state", JSON.stringify(st));
 }
 
 // ---------- handler ----------
@@ -434,7 +477,8 @@ Deno.serve(async (req: Request) => {
     // {"quiet":true} forces the check for testing.
     const minute = new Date().getUTCMinutes();
     if (alert && (body.quiet === true || (body.cron === true && (minute === 0 || minute === 30)))) {
-      await quietCheck().catch(() => {});
+      const networkQuiet = await quietCheck().catch(() => false);
+      await siteQuietCheck(networkQuiet).catch(() => {});
     }
     return json({ ok: true, results });
   } catch (e) {

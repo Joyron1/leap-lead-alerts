@@ -4,7 +4,8 @@ import { StatTile } from "../components/StatTile";
 import { WalletCard } from "../components/WalletCard";
 import { dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Day, type Lead, type Withdrawal } from "../lib/data";
 import { fireMarks, int, money, moneyScale, moneyShort, pct } from "../lib/format";
-import { daysInclusive, leapTime, longDay, monthLabel, relativeHe, shortDay, type Range } from "../lib/time";
+import { daysInclusive, leapTime, longDay, monthLabel, pacificMidnight, relativeHe, shortDay, todayPT, type Range } from "../lib/time";
+import { monthForecast } from "../lib/analytics";
 
 const STATE_NAMES: Record<string, string> = {
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
@@ -20,6 +21,8 @@ export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
   leads: Lead[]; days: Day[]; cover: string; range: Range; onSite: (host: string) => void; withdrawals: Withdrawal[];
 }) {
   const { cur, prev } = periodTotals(range, days, leads);
+  const today = todayPT();
+  const fc = monthForecast(days, today, Math.min(1, Math.max(0, (Date.now() - pacificMidnight(today)) / 86400e3)));
   const accRate = (t: { leads: number; accepted: number }) => (t.leads ? t.accepted / t.leads : 0);
   const epl = (t: { leads: number; earnings: number }) => (t.leads ? t.earnings / t.leads : 0);
 
@@ -55,6 +58,29 @@ export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
   return (
     <div className="stack">
       <WalletCard days={days} withdrawals={withdrawals} />
+
+      {fc.pace > 0 && (
+        <section className="card forecast">
+          <div className="forecast-main">
+            <div className="tile-label">צפי לסוף החודש ({monthLabel(fc.ym)})</div>
+            <div className="tile-value num">{money(fc.forecast)}</div>
+            {fc.prevMonth !== null && (() => {
+              const c = fc.forecast / fc.prevMonth - 1;
+              const dir = c > 0.0005 ? "up" : c < -0.0005 ? "down" : "flat";
+              return (
+                <div className={`delta delta-${dir}`}>
+                  <span aria-hidden>{dir === "up" ? "▲" : dir === "down" ? "▼" : "●"}</span>{" "}
+                  <span className="num">{dir === "down" ? "−" : dir === "up" ? "+" : ""}{pct(Math.abs(c))}</span>
+                  <span className="muted"> לעומת {monthLabel(fc.prevYm)} (<span className="num">{money(fc.prevMonth)}</span>)</span>
+                </div>
+              );
+            })()}
+          </div>
+          <p className="muted small">
+            עד עכשיו החודש <span className="num">{money(fc.earned)}</span>. לימים שנשארו ({fc.daysLeft === 0 ? "רק היום" : `${fc.daysLeft} ועוד היום`}) הצפי לפי הקצב של 14 הימים האחרונים, <span className="num">{money(fc.pace)}</span> ליום. זו הערכה, לא התחייבות.
+          </p>
+        </section>
+      )}
 
       <section className="tiles">
         <StatTile hero label="הכנסה" value={money(cur.earnings)} cur={cur.earnings} prev={prev?.earnings ?? null} prevLabel={range.prevLabel} />

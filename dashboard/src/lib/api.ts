@@ -88,6 +88,13 @@ export async function fetchPortfolio(): Promise<{ positions: Position[]; account
   return { positions: merged.positions, account: merged.account, todayTrades: merged.applied };
 }
 
+// The portfolio's value at each IBKR day's close, with the S&P 500 close (admins only, via RLS).
+export type DailyValue = { day: string; nav: number; spx: number | null };
+export async function fetchDaily(): Promise<DailyValue[]> {
+  const rows = await fetchAll<Record<string, unknown>>("ibkr_daily", "day,nav,spx", "day");
+  return rows.map((r) => ({ day: String(r.day), nav: n(r.nav) ?? 0, spx: n(r.spx) }));
+}
+
 export type StockChart = {
   points: { t: number; c: number }[];
   meta: { name: string; currency: string; price: number | null; prevClose: number | null; dayHigh: number | null; dayLow: number | null;

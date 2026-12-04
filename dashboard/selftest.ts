@@ -1,7 +1,7 @@
 // `npm run selftest` — checks the pure data logic (no network, no credentials).
 import { buildDaily, cashBox, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
 import { fireMarks, money, moneyScale, moneyShort, niceTicks, setDisplayCurrency } from "./src/lib/format";
-import { aggregate, concentration, dayRecords, heatmap, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
+import { aggregate, concentration, dayRecords, heatmap, monthForecast, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
 import { applyTrades, portfolio, type Position, type Trade } from "./src/lib/portfolio";
 import { flexDate, parseFlexReply, parseFlexStatement, parseTradeConfirms, quoteSymbol } from "../supabase/functions/_shared/flex";
 import { addDays, leapClock, pacificDay, pacificMidnight, resolveRange } from "./src/lib/time";
@@ -146,6 +146,16 @@ eq("portfolio: totals", [r2(pfo.invested), r2(pfo.total), r2(pfo.dayChange), r2(
 eq("portfolio: day % is against yesterday's total", r2((pfo.dayPct ?? 0) * 100), r2((110 / 4850.5) * 100));
 eq("portfolio: a short option's profit is positive when its price fell", r2(pfo.holdings[2].pnl), 50);
 eq("portfolio: no quotes at all means the day change is unknown, not zero", portfolio([toPos(fx.positions[3], null, null)], null).dayChange, null);
+
+// --- month-end forecast: $10/day for the last 14 days, Nov 2026 = $300, Dec 1-3 = $30, Dec 4 so far $4 at half a day ---
+const fcDays = [
+  ...Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, "0")}`, leads: 1, accepted: 1, earnings: 10 })),
+  ...["01", "02", "03"].map((d) => ({ day: `2026-12-${d}`, leads: 1, accepted: 1, earnings: 10 })),
+  { day: "2026-12-04", leads: 1, accepted: 1, earnings: 4 },
+];
+const fc = monthForecast(fcDays, "2026-12-04", 0.5);
+eq("forecast: earned + 14-day pace for the rest of today and the 27 later days", [r2(fc.earned), r2(fc.pace), fc.daysLeft, r2(fc.forecast), fc.prevMonth],
+  [34, 10, 27, 34 + 10 * 27.5, 300]);
 
 // --- today's trades on top of the daily statement ---
 const TC = `<FlexQueryResponse><FlexStatements><FlexStatement><TradeConfirms>

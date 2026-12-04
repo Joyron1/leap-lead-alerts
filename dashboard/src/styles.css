@@ -600,6 +600,9 @@ tr.row-link:hover td { background: var(--series-wash); }
 .news a { display: block; color: var(--ink); text-decoration: none; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
 .news a:hover { color: var(--series); text-decoration: underline; }
 .news small { display: block; font-size: 12px; margin-top: 2px; }
+.forecast { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; }
+.forecast .tile-value { margin: 2px 0; }
+.forecast p { margin: 0; max-width: 46ch; }
 .trades { list-style: none; margin: 0 0 8px; padding: 0; }
 .trades li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--grid); }
 .trades li:first-child { border-top: 0; }

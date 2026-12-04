@@ -138,6 +138,24 @@ export function monthly(days: Day[]) {
   return [...m.values()].map((x) => ({ ...x, earnings: Math.round(x.earnings * 100) / 100, epl: x.leads ? x.earnings / x.leads : 0 }));
 }
 
+// ---------- month-end forecast ----------
+// Leap months (Pacific days). What is already earned this month, plus the pace of the last 14 finished
+// days for what is left: the rest of today (by elapsed share of the day) and every later day.
+// The recent pace is steadier than the month-to-date average in the first days of a month.
+export function monthForecast(days: Day[], today: string, todayElapsed: number) {
+  const ym = today.slice(0, 7);
+  const by = new Map(days.map((d) => [d.day, d.earnings]));
+  const earned = days.filter((d) => d.day.slice(0, 7) === ym && d.day <= today).reduce((s, d) => s + d.earnings, 0);
+  const pace = Array.from({ length: 14 }, (_, i) => by.get(addDays(today, -(i + 1))) ?? 0).reduce((s, v) => s + v, 0) / 14;
+  const [y, m] = ym.split("-").map(Number);
+  const monthDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const laterDays = monthDays - Number(today.slice(8, 10));
+  const forecast = earned + pace * (laterDays + Math.max(0, 1 - todayElapsed));
+  const prevYm = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  const prevMonth = days.filter((d) => d.day.slice(0, 7) === prevYm).reduce((s, d) => s + d.earnings, 0);
+  return { ym, earned, pace, forecast, prevYm, prevMonth: prevMonth > 0 ? prevMonth : null, daysLeft: laterDays };
+}
+
 // ---------- records: best and worst day ever ----------
 // Only finished Leap days count (today is still filling up). "Worst" is the weakest day that had at
 // least one lead; days with no leads at all are counted separately so they do not all tie at $0.

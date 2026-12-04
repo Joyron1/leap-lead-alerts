@@ -81,7 +81,7 @@ export function App() {
 function Dashboard({ email, role }: { email: string; role: Role }) {
   const [savedTab, setTab] = useState<Tab>(() => (store.get("tab") as Tab) || "overview");
   const tab = TABS.some((t) => t.key === savedTab) ? savedTab : "overview";
-  const [savedWorld, setWorld] = useState<World>(() => (store.get("world") === "portfolio" ? "portfolio" : "snap"));
+  const [savedWorld, setWorld] = useState<World>(() => (new URLSearchParams(location.search).get("world") === "portfolio" || store.get("world") === "portfolio" ? "portfolio" : "snap"));   // ?world=portfolio: a stock alert was tapped
   const world: World = role === "admin" ? savedWorld : "snap";
   const [stock, setStock] = useState<string | null>(null);   // conid of the holding whose page is open
   const [pf, setPf] = useState<{ positions: Position[]; account: Account | null; todayTrades?: Trade[] } | null>(null);

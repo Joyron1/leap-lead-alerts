@@ -8,6 +8,8 @@
 //   - the dashboard's "test" button, with the signed-in user's JWT, body {"test": true}:
 //     sends a test to that user's own devices
 //   - an operator, x-cron-key + {"test": true}: test to every device
+//   - ibkr-sync, x-cron-key + {"stock": {title, body, tag}}: a portfolio alert, to ADMINS' devices only
+//     (the portfolio is visible to admins only, so viewers must never get these)
 //
 // Secrets: VAPID_PRIVATE_JWK (P-256 private key as JWK), VAPID_SUBJECT (contact URL).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -49,9 +51,9 @@ function leadMessage(l: LeadRow) {
 }
 
 // Only devices of people who are still on the dashboard allow-list.
-async function targets(email?: string): Promise<Sub[]> {
-  const { data: users } = await supabase.from("dashboard_users").select("email");
-  const allowed = new Set(((users ?? []) as { email: string }[]).map((u) => u.email.toLowerCase()));
+async function targets(email?: string, adminsOnly = false): Promise<Sub[]> {
+  const { data: users } = await supabase.from("dashboard_users").select("email, role");
+  const allowed = new Set(((users ?? []) as { email: string; role: string }[]).filter((u) => !adminsOnly || u.role === "admin").map((u) => u.email.toLowerCase()));
   let q = supabase.from("push_subscriptions").select("id, endpoint, p256dh, auth, user_email");
   if (email) q = q.eq("user_email", email.toLowerCase());
   const { data, error } = await q;
@@ -88,7 +90,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
   if (!VAPID_JWK) return json({ error: "VAPID_PRIVATE_JWK not set" }, 500);
 
-  const body = await req.json().catch(() => ({})) as { lead_id?: string; test?: boolean };
+  const body = await req.json().catch(() => ({})) as { lead_id?: string; test?: boolean; stock?: { title?: string; body?: string; tag?: string } };
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const isSystem = !!keyRow?.value && req.headers.get("x-cron-key") === keyRow.value;
 
@@ -108,6 +110,10 @@ Deno.serve(async (req: Request) => {
     if (body.test) {
       const subs = await targets(email);
       return json({ ok: true, mode: "test", ...(await deliver(subs, { title: "🔔 בדיקת התראה", body: "התראות Snap Loans מגיעות למכשיר הזה.", tag: "test", url: "/" })) });
+    }
+    if (isSystem && body.stock?.title) {
+      const m = { title: String(body.stock.title).slice(0, 120), body: String(body.stock.body ?? "").slice(0, 300), tag: String(body.stock.tag ?? "stock").slice(0, 60), url: "/?world=portfolio" };
+      return json({ ok: true, mode: "stock", ...(await deliver(await targets(undefined, true), m)) });
     }
     if (isSystem && body.lead_id) {
       const { data: lead } = await supabase.from("leap_leads").select("lead_id, domain, state, status, payout, loan_range").eq("lead_id", body.lead_id).maybeSingle();

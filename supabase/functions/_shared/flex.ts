@@ -88,6 +88,22 @@ export function parseFlexStatement(xml: string): FlexStatement {
   };
 }
 
+// Net Asset Value section as a daily series (one row per day, accounts added up): the portfolio's total
+// value and cash at each day's close, base currency. Used for the value-over-time chart.
+export function parseNavHistory(xml: string): { day: string; nav: number; cash: number | null }[] {
+  const by = new Map<string, { nav: number; cash: number | null }>();
+  for (const a of elements(xml, "EquitySummaryByReportDateInBase")) {
+    const day = flexDate(a.reportDate), total = num(a.total);
+    if (!day || total === null) continue;
+    const x = by.get(day) ?? { nav: 0, cash: null };
+    x.nav += total;
+    const c = num(a.cash);
+    if (c !== null) x.cash = (x.cash ?? 0) + c;
+    by.set(day, x);
+  }
+  return [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, v]) => ({ day, ...v }));
+}
+
 // Trade Confirmation statement (the "dashboard-trades" query, period Today): one row per execution.
 // quantity is signed (+ bought, - sold); net_cash is in the trade's currency (- paid, + received).
 export type FlexTrade = {

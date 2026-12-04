@@ -16,6 +16,9 @@
 //                   {"summary":true,"dry":true,"symbols":["NVDA"]} returns the text without storing it.
 //  {"trades":true}  every 5 minutes on weekdays: today's executions from the Trade Confirmation Flex query
 //                   into ibkr_trades, so the dashboard shows a buy or sale the same day (see syncTrades).
+//  {"history":true,"from":"2025-01-01","to":"2026-12-03"}  backfill ibkr_daily (value over time) from Flex.
+//  push alerts   to admins' devices (push-send): after each quote refresh, a held stock that moved 5% / 10% from
+//                 yesterday's close; with the daily summary run, held stocks reporting on the next trading day.
 //  {"flex":true,"dry":true} / {"trades":true,"dry":true} / {"debug":true,"symbols":["AAPL"]}   look without writing anything.
 //
 // Nothing here can trade: the Flex token only reads reports. No account number, name or any other
@@ -26,7 +29,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk";
-import { parseFlexReply, parseFlexStatement, parseTradeConfirms, quoteSymbol, type FlexStatement, type FlexTrade } from "../_shared/flex.ts";
+import { parseFlexReply, parseFlexStatement, parseNavHistory, parseTradeConfirms, quoteSymbol, type FlexStatement, type FlexTrade } from "../_shared/flex.ts";
 
 const FLEX_TOKEN = Deno.env.get("IBKR_FLEX_TOKEN") ?? "";
 const FLEX_QUERY = Deno.env.get("IBKR_FLEX_QUERY_ID") ?? "";
@@ -61,9 +64,11 @@ async function fetchFlex(): Promise<FlexStatement> {
   return parseFlexStatement(await fetchFlexXml(FLEX_QUERY));
 }
 
-async function fetchFlexXml(query: string): Promise<string> {
+// range: optional {from, to} as YYYYMMDD, overriding the query's own period (Flex Web Service fd/td).
+async function fetchFlexXml(query: string, range?: { from: string; to: string }): Promise<string> {
   if (!FLEX_TOKEN) throw new Error("IBKR_FLEX_TOKEN not set");
-  const sent = parseFlexReply(await getText(`${FLEX_SEND}?t=${encodeURIComponent(FLEX_TOKEN)}&q=${encodeURIComponent(query)}&v=3`));
+  const period = range ? `&fd=${range.from}&td=${range.to}` : "";
+  const sent = parseFlexReply(await getText(`${FLEX_SEND}?t=${encodeURIComponent(FLEX_TOKEN)}&q=${encodeURIComponent(query)}${period}&v=3`));
   if (!sent) throw new Error("IBKR: unexpected reply to SendRequest");
   if (!sent.ok || !sent.reference) throw new Error(`IBKR ${sent.code}: ${sent.message || "request refused"}`);
 
@@ -443,13 +448,128 @@ async function runSummaries(dry: boolean, only?: string[]) {
   return { stocks: wanted.length, written: Object.keys(written).length, errors: errors.slice(0, 5), ...(dry ? { summaries: written } : {}) };
 }
 
+// ---------- value over time ----------
+// ibkr_daily: the portfolio's value at each day's close (IBKR's own NAV) next to the S&P 500 close, for
+// the chart on the portfolio page. The daily Flex run adds a day; {"history":true,"from":..,"to":..}
+// backfills from the same Flex query with the period overridden (one request per 365 days at most).
+async function spxCloses(): Promise<Map<string, number>> {
+  const j = JSON.parse(await getText("https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?interval=1d&range=5y", { "user-agent": "Mozilla/5.0" }));
+  const res = j?.chart?.result?.[0];
+  const ts: number[] = res?.timestamp ?? [];
+  const closes: (number | null)[] = res?.indicators?.quote?.[0]?.close ?? [];
+  const out = new Map<string, number>();
+  ts.forEach((t, i) => { const c = closes[i]; if (typeof c === "number" && c > 0) out.set(usDay(t * 1000), Math.round(c * 100) / 100); });
+  return out;
+}
+
+async function saveHistory(rows: { day: string; nav: number; cash: number | null }[]) {
+  if (!rows.length) return 0;
+  const spx = await spxCloses().catch(() => new Map<string, number>());
+  const { error } = await supabase.from("ibkr_daily").upsert(
+    rows.map((r) => ({ ...r, ...(spx.has(r.day) ? { spx: spx.get(r.day) } : {}) })), { onConflict: "day" });
+  if (error) throw new Error(`ibkr_daily: ${error.message}`);
+  return rows.length;
+}
+
+async function backfillHistory(from: string, to: string, dry: boolean) {
+  if (!FLEX_QUERY) throw new Error("IBKR_FLEX_QUERY_ID not set");
+  const rows: { day: string; nav: number; cash: number | null }[] = [];
+  for (let start = from; start <= to;) {
+    const endMs = Math.min(Date.parse(`${start}T00:00:00Z`) + 364 * 86400e3, Date.parse(`${to}T00:00:00Z`));
+    const end = new Date(endMs).toISOString().slice(0, 10);
+    rows.push(...parseNavHistory(await fetchFlexXml(FLEX_QUERY, { from: start.replace(/-/g, ""), to: end.replace(/-/g, "") })));
+    start = new Date(endMs + 86400e3).toISOString().slice(0, 10);
+    await sleep(3000);   // Flex allows only a few requests a minute
+  }
+  const days = [...new Map(rows.filter((r) => r.nav !== 0).map((r) => [r.day, r])).values()];   // 0 = before the account was funded
+  if (dry) return { days: days.length, first: days[0] ?? null, last: days[days.length - 1] ?? null };
+  return { days: await saveHistory(days) };
+}
+
+// ---------- push alerts (admins' devices only, through push-send) ----------
+// Information about what happened, never a suggestion what to do. Each alert goes out once: ibkr_alerts
+// remembers (symbol, US day, kind).
+const MOVE_LEVELS = [10, 5];   // percent: one alert at 5%, another if the move reaches 10%
+const usDay = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+const usd = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+async function firstTime(symbol: string, day: string, kind: string): Promise<boolean> {
+  const { error } = await supabase.from("ibkr_alerts").insert({ symbol, day, kind });
+  if (!error) return true;
+  if (error.code === "23505") return false;   // already sent
+  throw new Error(`ibkr_alerts: ${error.message}`);
+}
+
+async function push(title: string, body: string, tag: string) {
+  const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/push-send`, {
+    method: "POST", headers: { "content-type": "application/json", "x-cron-key": keyRow?.value ?? "" },
+    body: JSON.stringify({ stock: { title, body, tag } }), signal: AbortSignal.timeout(20_000),
+  });
+  if (!r.ok) throw new Error(`push-send HTTP ${r.status}`);
+}
+
+// After each quote refresh: a held stock that moved 5% (and again at 10%) from yesterday's close.
+async function moveAlerts() {
+  const { data } = await supabase.from("ibkr_positions").select("symbol, asset_class, currency, quantity, multiplier, last_price, prev_close, quote_at");
+  const sent: string[] = [];
+  for (const p of (data ?? []) as { symbol: string; asset_class: string; currency: string; quantity: number; multiplier: number; last_price: number | null; prev_close: number | null; quote_at: string | null }[]) {
+    if (!quoteSymbol(p) || !Number(p.quantity) || !p.last_price || !p.prev_close || !p.quote_at) continue;
+    const change = (Number(p.last_price) / Number(p.prev_close) - 1) * 100;
+    const level = MOVE_LEVELS.find((l) => Math.abs(change) >= l);
+    if (!level) continue;
+    const day = usDay(Date.parse(p.quote_at));
+    if (!(await firstTime(p.symbol, day, `move${level}`))) continue;
+    for (const lower of MOVE_LEVELS.filter((l) => l < level)) await firstTime(p.symbol, day, `move${lower}`);   // no 5% alert after a 10% one
+    const units = Number(p.quantity) * Number(p.multiplier);
+    const dayPnl = (Number(p.last_price) - Number(p.prev_close)) * units;
+    await push(
+      `${change > 0 ? "📈" : "📉"} ${p.symbol} ${change > 0 ? "עלתה" : "ירדה"} ${Math.abs(change).toFixed(1)}% היום`,
+      `מחיר ${usd(Number(p.last_price))} (סגירה קודמת ${usd(Number(p.prev_close))}). האחזקה שלכם ${dayPnl >= 0 ? "עלתה" : "ירדה"} היום ב-${usd(Math.abs(dayPnl))}.`,
+      `move-${p.symbol}-${day}`,
+    );
+    sent.push(p.symbol);
+  }
+  return sent;
+}
+
+// Once a day after the US close: held stocks whose quarterly report is due on the next trading day.
+async function earningsAlerts() {
+  if (!FINNHUB_KEY) return [];
+  const today = usDay(Date.now());
+  const d = new Date(`${today}T12:00:00Z`);
+  do d.setUTCDate(d.getUTCDate() + 1); while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  const next = d.toISOString().slice(0, 10);
+  const { data } = await supabase.from("ibkr_positions").select("symbol, asset_class, currency, quantity");
+  const sent: string[] = [];
+  for (const p of (data ?? []) as { symbol: string; asset_class: string; currency: string; quantity: number }[]) {
+    const sym = quoteSymbol(p);
+    if (!sym || !Number(p.quantity)) continue;
+    let cal: { earningsCalendar?: { date?: string; hour?: string; epsEstimate?: number | null }[] } | null = null;
+    try { cal = JSON.parse(await getText(`https://finnhub.io/api/v1/calendar/earnings?symbol=${encodeURIComponent(sym.replace("-", "."))}&from=${next}&to=${next}`, { "x-finnhub-token": FINNHUB_KEY })); }
+    catch { continue; }
+    const e = cal?.earningsCalendar?.find((x) => x.date === next);
+    if (!e || !(await firstTime(p.symbol, next, "earnings"))) continue;
+    const when = e.hour === "bmo" ? "לפני פתיחת המסחר" : e.hour === "amc" ? "אחרי סגירת המסחר" : "";
+    const dayName = new Intl.DateTimeFormat("he-IL", { weekday: "long", timeZone: "UTC" }).format(d);
+    await push(
+      `🗓️ ${p.symbol}: דוח רבעוני ב${dayName}`,
+      [`החברה מפרסמת דוח ב-${next.slice(8, 10)}/${next.slice(5, 7)}${when ? `, ${when}` : ""}.`,
+        typeof e.epsEstimate === "number" ? `ציפיית האנליסטים לרווח למניה: ${usd(e.epsEstimate)}.` : ""].filter(Boolean).join(" "),
+      `earnings-${p.symbol}-${next}`,
+    );
+    sent.push(p.symbol);
+  }
+  return sent;
+}
+
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get("origin");
   const json = (o: unknown, status = 200) =>
     new Response(JSON.stringify(o), { status, headers: { ...cors(origin), "content-type": "application/json" } });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string; summary?: boolean; market?: boolean; trades?: boolean };
+  const body = await req.json().catch(() => ({})) as { flex?: boolean; quotes?: boolean; dry?: boolean; debug?: boolean; symbols?: string[]; chart?: string; range?: string; info?: string; summary?: boolean; market?: boolean; trades?: boolean; history?: boolean; from?: string; to?: string };
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const key = keyRow?.value ?? "";
   const isSystem = !!key && req.headers.get("x-cron-key") === key;
@@ -480,12 +600,18 @@ Deno.serve(async (req: Request) => {
     if (body.summary) {
       if (!isSystem) return json({ error: "forbidden" }, 403);
       const only = Array.isArray(body.symbols) ? body.symbols.slice(0, SUMMARY_MAX).map((s) => String(s).toUpperCase()) : undefined;
-      try { return json({ ok: true, dry: !!body.dry, ...(await runSummaries(!!body.dry, only)) }); }
+      const earnings = body.dry || only ? [] : await earningsAlerts().catch((e) => [`error: ${String((e as Error)?.message ?? e).slice(0, 120)}`]);
+      try { return json({ ok: true, dry: !!body.dry, earnings_alerts: earnings, ...(await runSummaries(!!body.dry, only)) }); }
       catch (e) {
         const message = String((e as Error)?.message ?? e).slice(0, 300);
         if (!body.dry) await supabase.from("ibkr_account").update({ summary_error: message }).eq("id", 1);
         return json({ ok: false, error: message }, 500);
       }
+    }
+    if (body.history) {
+      const ok = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+      if (!ok(body.from) || !ok(body.to)) return json({ error: "history needs from and to as YYYY-MM-DD" }, 400);
+      return json({ ok: true, dry: !!body.dry, ...(await backfillHistory(body.from!, body.to!, !!body.dry)) });
     }
     if (body.trades) {
       try { return json({ ok: true, dry: !!body.dry, ...(await syncTrades(!!body.dry)) }); }
@@ -504,6 +630,7 @@ Deno.serve(async (req: Request) => {
         const s = await fetchFlex();
         if (body.dry) return json({ ok: true, dry: true, ...s });
         await saveFlex(s);
+        if (s.report_date && s.nav !== null) await saveHistory([{ day: s.report_date, nav: s.nav, cash: s.cash }]).catch(() => 0);
         const q = await refreshQuotes();
         return json({ ok: true, positions: s.positions.length, cash: s.cash, nav: s.nav, report_date: s.report_date, quotes: q });
       } catch (e) {
@@ -513,7 +640,9 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, error: message }, 500);
       }
     }
-    return json({ ok: true, ...(await refreshQuotes()) });
+    const q = await refreshQuotes();
+    const moved = await moveAlerts().catch((e) => [`error: ${String((e as Error)?.message ?? e).slice(0, 120)}`]);
+    return json({ ok: true, ...q, alerts: moved });
   } catch (e) {
     return json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 300) }, 500);
   }

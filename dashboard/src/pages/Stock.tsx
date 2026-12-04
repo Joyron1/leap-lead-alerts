@@ -231,8 +231,9 @@ function RangeTile({ label, lo, hi, at }: { label: string; lo: number | null; hi
 }
 
 // Price line with a finger/mouse readout. Drawn left to right in time, whatever the page direction.
-function PriceChart({ points, intraday, refLine, cost, dim }: {
+export function PriceChart({ points, intraday, refLine, cost, dim, fmt = usd, label = "מחיר" }: {
   points: { t: number; c: number }[]; intraday: boolean; refLine: number | null; cost: number | null; dim: boolean;
+  fmt?: (n: number) => string; label?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -254,17 +255,17 @@ function PriceChart({ points, intraday, refLine, cost, dim }: {
 
   return (
     <div className={`price-chart${up ? "" : " down"}${dim ? " dim" : ""}`} dir="ltr">
-      <div className="price-read num">{at ? <><strong>{usd(at.c)}</strong> · {stamp(at.t, intraday)}</> : <span className="muted">{stamp(points[0].t, intraday)} – {stamp(points[points.length - 1].t, intraday)}</span>}</div>
+      <div className="price-read num">{at ? <><strong>{fmt(at.c)}</strong> · {stamp(at.t, intraday)}</> : <span className="muted">{stamp(points[0].t, intraday)} – {stamp(points[points.length - 1].t, intraday)}</span>}</div>
       <div className="price-plot" ref={box} onPointerMove={(e) => move(e.clientX)} onPointerDown={(e) => move(e.clientX)} onPointerLeave={() => setHover(null)}
-        role="img" aria-label={`מחיר מ-${usd(values[0])} עד ${usd(values[values.length - 1])}, נמוך ${usd(Math.min(...values))}, גבוה ${usd(Math.max(...values))}`}>
+        role="img" aria-label={`${label} מ-${fmt(values[0])} עד ${fmt(values[values.length - 1])}, נמוך ${fmt(Math.min(...values))}, גבוה ${fmt(Math.max(...values))}`}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
           <path className="price-area" d={`${line}L${W},${H}L0,${H}Z`} />
           {refLine !== null && <line className="price-ref" x1={0} x2={W} y1={y(refLine)} y2={y(refLine)} />}
           {showCost && <line className="price-cost" x1={0} x2={W} y1={y(cost!)} y2={y(cost!)} />}
           <path className="price-line" d={line} />
         </svg>
-        <span className="price-tag hi num">{usd(Math.max(...values))}</span>
-        <span className="price-tag lo num">{usd(Math.min(...values))}</span>
+        <span className="price-tag hi num">{fmt(Math.max(...values))}</span>
+        <span className="price-tag lo num">{fmt(Math.min(...values))}</span>
         {showCost && <span className="price-tag cost" style={{ top: `${(y(cost!) / H) * 100}%` }}>מחיר הקנייה שלך</span>}
         {hover !== null && at && <>
           <i className="price-cursor" style={{ left: `${(x(hover) / W) * 100}%` }} />

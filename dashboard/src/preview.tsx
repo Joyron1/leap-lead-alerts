@@ -104,7 +104,10 @@ function Preview() {
             { headline: "Example headline: analysts weigh export rules and next-generation supply (synthetic)", source: "Example Daily", url: "https://example.com/2", at: Date.now() - 26 * 3600e3 },
           ],
         })} />
-          : page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} onOpen={() => {}} market={{
+          : page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} onOpen={() => {}}
+            loadDaily={async () => Array.from({ length: 120 }, (_, i) => ({ day: addDays(todayPT(), i - 120), nav: 2000 + i * 40 + Math.sin(i / 6) * 150, spx: 6500 + i * 3 + Math.sin(i / 8) * 60 }))}
+            todayTrades={[{ execId: "x1", conid: "c1", symbol: "BB", description: "", assetClass: "STK", currency: "USD", multiplier: 1, quantity: -111.4, price: 10.65, netCash: 1183.9, tradeDate: todayPT(), tradeTime: "09:30:18" }]}
+            market={{
             indices: [
               { symbol: "^GSPC", name: "S&P 500", price: 6841.27, prevClose: 6802.1, at: Date.now() - 4 * 60e3, points: Array.from({ length: 40 }, (_, i) => 6800 + Math.sin(i / 5) * 12 + i * 1) },
               { symbol: "^IXIC", name: "Nasdaq", price: 22310.45, prevClose: 22398.9, at: Date.now() - 4 * 60e3, points: Array.from({ length: 40 }, (_, i) => 22400 + Math.sin(i / 5) * 40 + i * -2.2) },

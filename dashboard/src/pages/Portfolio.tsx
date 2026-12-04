@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { portfolio, type Account, type Position, type Trade } from "../lib/portfolio";
-import type { Market } from "../lib/api";
+import { fetchDaily, type DailyValue, type Market } from "../lib/api";
+import { PriceChart } from "./Stock";
 import { money, pct } from "../lib/format";
 import { longDay, relativeHe } from "../lib/time";
 
@@ -12,8 +14,45 @@ const qty = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 4 
 export const moneyIn = (base: string) => (n: number) => base === "USD" ? money(n)
   : new Intl.NumberFormat("en-US", { style: "currency", currency: base, maximumFractionDigits: 2 }).format(n).replace("-", "−");
 
+// The portfolio's value at each day's close (IBKR's own figure) over a chosen period, and the S&P 500's
+// change over the same days as context. The value includes deposits and withdrawals, so it is not a return.
+const VALUE_RANGES = [{ key: "1m", label: "חודש", days: 31 }, { key: "3m", label: "3 חודשים", days: 92 }, { key: "all", label: "הכול", days: 0 }] as const;
+export function ValueHistory({ base, load = fetchDaily }: { base: string; load?: () => Promise<DailyValue[]> }) {
+  const [rows, setRows] = useState<DailyValue[] | null>(null);
+  const [range, setRange] = useState<(typeof VALUE_RANGES)[number]["key"]>("3m");
+  useEffect(() => { load().then(setRows).catch(() => setRows([])); }, [load]);
+  if (!rows || rows.length < 2) return null;
+  const days = VALUE_RANGES.find((r) => r.key === range)!.days;
+  const from = days ? new Date(Date.now() - days * 86400e3).toISOString().slice(0, 10) : "";
+  const shown = rows.filter((r) => r.day >= from);
+  if (shown.length < 2) return null;
+  const fmt = moneyIn(base);
+  const first = shown[0], last = shown[shown.length - 1];
+  const spx = shown.filter((r) => r.spx !== null);
+  const spxChange = spx.length > 1 ? spx[spx.length - 1].spx! / spx[0].spx! - 1 : null;
+  const diff = last.nav - first.nav;
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>שווי התיק לאורך זמן</h2>
+        <div className="segmented" role="radiogroup" aria-label="תקופה">
+          {VALUE_RANGES.map((r) => (
+            <button key={r.key} role="radio" aria-checked={range === r.key} className={range === r.key ? "seg active" : "seg"} onClick={() => setRange(r.key)}>{r.label}</button>
+          ))}
+        </div>
+      </div>
+      <PriceChart points={shown.map((r) => ({ t: Date.parse(`${r.day}T21:00:00Z`), c: r.nav }))} intraday={false} refLine={null} cost={null} dim={false} fmt={fmt} label="שווי" />
+      <p className="muted small">
+        מ-<span className="num">{fmt(first.nav)}</span> ב-{longDay(first.day)} ל-<span className="num">{fmt(last.nav)}</span> ב-{longDay(last.day)} (<span className="num">{diff >= 0 ? "+" : "−"}{fmt(Math.abs(diff))}</span>).
+        {spxChange !== null && <> מדד S&amp;P 500 באותם ימים: <span className="num">{spxChange >= 0 ? "+" : "−"}{pct(Math.abs(spxChange))}</span>.</>}
+        {" "}השווי כולל הפקדות ומשיכות, ולכן השינוי בו הוא לא תשואה ואי אפשר להשוות אותו ישירות למדד.
+      </p>
+    </section>
+  );
+}
+
 // The owners' IBKR portfolio, read-only. Holdings come from IBKR once a day; prices move during US market hours.
-export function Portfolio({ positions, account, onOpen, market, todayTrades = [] }: { positions: Position[]; account: Account | null; onOpen?: (conid: string) => void; market?: Market | null; todayTrades?: Trade[] }) {
+export function Portfolio({ positions, account, onOpen, market, todayTrades = [], loadDaily = fetchDaily }: { positions: Position[]; account: Account | null; onOpen?: (conid: string) => void; market?: Market | null; todayTrades?: Trade[]; loadDaily?: () => Promise<DailyValue[]> }) {
   const p = portfolio(positions, account);
   const base = account?.base ?? "USD";
   const cash = moneyIn(base);
@@ -111,6 +150,8 @@ export function Portfolio({ positions, account, onOpen, market, todayTrades = []
           </tbody>
         </table>
       </section>
+
+      <ValueHistory base={base} load={loadDaily} />
 
       {market && market.news.length > 0 && (
         <section className="card">
