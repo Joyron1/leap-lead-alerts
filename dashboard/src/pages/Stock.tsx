@@ -231,18 +231,26 @@ function RangeTile({ label, lo, hi, at }: { label: string; lo: number | null; hi
 }
 
 // Price line with a finger/mouse readout. Drawn left to right in time, whatever the page direction.
-export function PriceChart({ points, intraday, refLine, cost, dim, fmt = usd, label = "מחיר" }: {
+export function PriceChart({ points, intraday, refLine, cost, dim, fmt = usd, label = "מחיר", other, otherLabel }: {
   points: { t: number; c: number }[]; intraday: boolean; refLine: number | null; cost: number | null; dim: boolean;
   fmt?: (n: number) => string; label?: string;
+  other?: (number | null)[]; otherLabel?: string;   // a second series on the same scale and days (dashed), e.g. the S&P 500
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const W = 600, H = 220, pad = 10;
   const values = points.map((p) => p.c);
-  const lo = Math.min(...values, refLine ?? Infinity), hi = Math.max(...values, refLine ?? -Infinity), span = hi - lo || 1;
+  const others = (other ?? []).filter((v): v is number => v !== null);
+  const lo = Math.min(...values, ...others, refLine ?? Infinity), hi = Math.max(...values, ...others, refLine ?? -Infinity), span = hi - lo || 1;
   const x = (i: number) => (i / (points.length - 1)) * W;
   const y = (v: number) => pad + (1 - (v - lo) / span) * (H - 2 * pad);
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.c).toFixed(1)}`).join("");
+  let started = false;
+  const otherLine = (other ?? []).map((v, i) => {
+    if (v === null) return "";
+    const s = `${started ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`; started = true; return s;
+  }).join("");
+  const otherAt = hover === null ? null : other?.[hover] ?? null;
   const up = values[values.length - 1] >= (refLine ?? values[0]);
   const showCost = cost !== null && cost > lo && cost < hi;
   const at = hover === null ? null : points[hover];
@@ -255,13 +263,14 @@ export function PriceChart({ points, intraday, refLine, cost, dim, fmt = usd, la
 
   return (
     <div className={`price-chart${up ? "" : " down"}${dim ? " dim" : ""}`} dir="ltr">
-      <div className="price-read num">{at ? <><strong>{fmt(at.c)}</strong> · {stamp(at.t, intraday)}</> : <span className="muted">{stamp(points[0].t, intraday)} – {stamp(points[points.length - 1].t, intraday)}</span>}</div>
+      <div className="price-read num">{at ? <><strong>{fmt(at.c)}</strong>{otherAt !== null && <span className="muted"> · {otherLabel} {fmt(otherAt)}</span>} · {stamp(at.t, intraday)}</> :<span className="muted">{stamp(points[0].t, intraday)} – {stamp(points[points.length - 1].t, intraday)}</span>}</div>
       <div className="price-plot" ref={box} onPointerMove={(e) => move(e.clientX)} onPointerDown={(e) => move(e.clientX)} onPointerLeave={() => setHover(null)}
         role="img" aria-label={`${label} מ-${fmt(values[0])} עד ${fmt(values[values.length - 1])}, נמוך ${fmt(Math.min(...values))}, גבוה ${fmt(Math.max(...values))}`}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
           <path className="price-area" d={`${line}L${W},${H}L0,${H}Z`} />
           {refLine !== null && <line className="price-ref" x1={0} x2={W} y1={y(refLine)} y2={y(refLine)} />}
           {showCost && <line className="price-cost" x1={0} x2={W} y1={y(cost!)} y2={y(cost!)} />}
+          {otherLine && <path className="price-other" d={otherLine} />}
           <path className="price-line" d={line} />
         </svg>
         <span className="price-tag hi num">{fmt(Math.max(...values))}</span>

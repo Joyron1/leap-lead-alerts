@@ -1,6 +1,7 @@
 import { supabase } from "./supabase";
 import { normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./data";
-import { applyTrades, type Account, type Position, type Trade } from "./portfolio";
+import { applyTrades, attachFlows, type Account, type CashTx, type DailyValue, type Position, type Trade } from "./portfolio";
+export type { DailyValue } from "./portfolio";
 
 // PostgREST caps a response at 1000 rows, so page through. What comes back is decided by the
 // RLS policies (signed-in, allow-listed, confirmed user) — nothing here widens access.
@@ -89,10 +90,20 @@ export async function fetchPortfolio(): Promise<{ positions: Position[]; account
 }
 
 // The portfolio's value at each IBKR day's close, with the S&P 500 close (admins only, via RLS).
-export type DailyValue = { day: string; nav: number; spx: number | null };
 export async function fetchDaily(): Promise<DailyValue[]> {
-  const rows = await fetchAll<Record<string, unknown>>("ibkr_daily", "day,nav,spx", "day");
-  return rows.map((r) => ({ day: String(r.day), nav: n(r.nav) ?? 0, spx: n(r.spx) }));
+  const [rows, tx] = await Promise.all([
+    fetchAll<Record<string, unknown>>("ibkr_daily", "day,nav,spx", "day"),
+    fetchCashTx(),
+  ]);
+  return attachFlows(rows.map((r) => ({ day: String(r.day), nav: n(r.nav) ?? 0, spx: n(r.spx), flow: 0 })), tx);
+}
+
+export async function fetchCashTx(): Promise<CashTx[]> {
+  const rows = await fetchAll<Record<string, unknown>>("ibkr_cash_tx", "tx_id,day,type,currency,amount,amount_base,symbol,description", "day");
+  return rows.map((r) => ({
+    id: String(r.tx_id), day: String(r.day), type: String(r.type), currency: String(r.currency),
+    amount: n(r.amount) ?? 0, amountBase: n(r.amount_base) ?? 0, symbol: (r.symbol as string | null) ?? null, description: (r.description as string | null) ?? null,
+  }));
 }
 
 export type StockChart = {

@@ -104,6 +104,31 @@ export function parseNavHistory(xml: string): { day: string; nav: number; cash: 
   return [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, v]) => ({ day, ...v }));
 }
 
+// Cash Transactions section: deposits/withdrawals (needed to tell a return from money put in), dividends,
+// withholding tax, interest, fees. amount is signed in the row's currency (+ in, - out); amount_base is the
+// same in the account's base currency. A deposit's description can name the bank, so it is not kept.
+export type FlexCashTx = {
+  tx_id: string; day: string; type: string; currency: string; amount: number; amount_base: number;
+  symbol: string | null; description: string | null;
+};
+export const isDeposit = (type: string) => /deposit|withdraw/i.test(type);
+export function parseCashTransactions(xml: string): FlexCashTx[] {
+  const out = new Map<string, FlexCashTx>();
+  for (const a of elements(xml, "CashTransaction")) {
+    if (a.levelOfDetail && a.levelOfDetail.toUpperCase() === "SUMMARY") continue;
+    const amount = num(a.amount), day = flexDate(a.reportDate) ?? flexDate(a.dateTime) ?? flexDate(a.settleDate);
+    const type = a.type ?? "";
+    if (amount === null || amount === 0 || !day || !type) continue;
+    const id = a.transactionID || `${day}:${type}:${a.currency}:${amount}:${a.symbol ?? ""}`;
+    out.set(id, {
+      tx_id: id, day, type, currency: a.currency || "USD", amount,
+      amount_base: Math.round(amount * (num(a.fxRateToBase) || 1) * 100) / 100,
+      symbol: a.symbol || null, description: isDeposit(type) ? null : (a.description || null),
+    });
+  }
+  return [...out.values()];
+}
+
 // Trade Confirmation statement (the "dashboard-trades" query, period Today): one row per execution.
 // quantity is signed (+ bought, - sold); net_cash is in the trade's currency (- paid, + received).
 export type FlexTrade = {

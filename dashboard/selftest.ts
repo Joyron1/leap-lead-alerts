@@ -2,8 +2,8 @@
 import { buildDaily, cashBox, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
 import { fireMarks, money, moneyScale, moneyShort, niceTicks, setDisplayCurrency } from "./src/lib/format";
 import { aggregate, concentration, dayRecords, heatmap, monthForecast, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
-import { applyTrades, portfolio, type Position, type Trade } from "./src/lib/portfolio";
-import { flexDate, parseFlexReply, parseFlexStatement, parseTradeConfirms, quoteSymbol } from "../supabase/functions/_shared/flex";
+import { applyTrades, attachFlows, portfolio, realReturn, type Position, type Trade } from "./src/lib/portfolio";
+import { flexDate, parseCashTransactions, parseFlexReply, parseFlexStatement, parseTradeConfirms, quoteSymbol } from "../supabase/functions/_shared/flex";
 import { addDays, leapClock, pacificDay, pacificMidnight, resolveRange } from "./src/lib/time";
 
 let failed = 0;
@@ -188,6 +188,29 @@ eq("trades: a stock bought today keeps its live quote, and today's change is aga
 eq("trades: a placeholder without trades is not shown", applyTrades([ph], { ...acct, reportDate: "2026-12-04" }, []).positions.length, 0);
 eq("trades: the next statement covers that day, so nothing is applied twice",
   applyTrades([basePos("2", "NVDA", 5, 750)], { ...acct, reportDate: "2026-12-04" }, tc.map(toTrade)).applied.length, 0);
+
+// ---------- cash transactions, deposits and the real return ----------
+const CT = `<CashTransactions>
+<CashTransaction currency="ILS" fxRateToBase="0.3355" type="Deposits/Withdrawals" amount="6700" reportDate="20260629" dateTime="20260629" transactionID="11" levelOfDetail="DETAIL" description="CASH RECEIPTS / BANK XYZ 12345" />
+<CashTransaction currency="USD" fxRateToBase="1" type="Dividends" amount="1.3" reportDate="20260901" symbol="KLAC" transactionID="12" levelOfDetail="DETAIL" description="KLAC CASH DIVIDEND" />
+<CashTransaction currency="USD" fxRateToBase="1" type="Dividends" amount="1.3" reportDate="20260901" symbol="KLAC" levelOfDetail="SUMMARY" />
+</CashTransactions>`;
+const ct = parseCashTransactions(CT);
+eq("cash tx: summary rows skipped", ct.length, 2);
+eq("cash tx: deposit in base currency", ct[0].amount_base, 2247.85);
+eq("cash tx: a deposit keeps no description (bank details)", ct[0].description, null);
+eq("cash tx: dividend keeps symbol and text", [ct[1].symbol, ct[1].description], ["KLAC", "KLAC CASH DIVIDEND"]);
+
+const dv = (day: string, nav: number, spx: number | null = null) => ({ day, nav, spx, flow: 0 });
+const withFlows = attachFlows([dv("2026-07-01", 1000, 100), dv("2026-07-02", 1100, 101), dv("2026-07-06", 2200, 102)],
+  [{ id: "a", day: "2026-07-01", type: "Deposits/Withdrawals", currency: "USD", amount: 1000, amountBase: 1000, symbol: null, description: null },
+   { id: "b", day: "2026-07-04", type: "Deposits/Withdrawals", currency: "USD", amount: 1000, amountBase: 1000, symbol: null, description: null },
+   { id: "c", day: "2026-07-04", type: "Dividends", currency: "USD", amount: 5, amountBase: 5, symbol: "X", description: null }]);
+eq("flows: first-day deposit is already in the value, weekend deposit lands on Monday, dividends are not flows", withFlows.map((r) => r.flow), [0, 0, 1000]);
+const rr = realReturn(withFlows);
+eq("real return: +10%, then +100 more on 1100 after a 1000 deposit = +20%", Math.round(rr.points[2].ret * 1e6) / 1e6, 0.2);
+eq("real return: S&P over the same days", Math.round(rr.points[2].spx! * 1e6) / 1e6, 0.02);
+eq("real return: money in and actual gain", [rr.deposits, rr.gain], [1000, 200]);
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 if (failed) throw new Error(`${failed} self-test check(s) failed`);

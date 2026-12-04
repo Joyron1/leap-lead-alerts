@@ -105,7 +105,7 @@ function Preview() {
           ],
         })} />
           : page === "portfolio" ? <Portfolio positions={POSITIONS} account={ACCOUNT} onOpen={() => {}}
-            loadDaily={async () => Array.from({ length: 120 }, (_, i) => ({ day: addDays(todayPT(), i - 120), nav: 2000 + i * 40 + Math.sin(i / 6) * 150, spx: 6500 + i * 3 + Math.sin(i / 8) * 60 }))}
+            loadDaily={async () => Array.from({ length: 120 }, (_, i) => ({ day: addDays(todayPT(), i - 120), nav: 2000 + i * 40 + Math.sin(i / 6) * 150, spx: 6500 + i * 3 + Math.sin(i / 8) * 60, flow: i % 30 === 10 ? 600 : 0 }))}
             todayTrades={[{ execId: "x1", conid: "c1", symbol: "BB", description: "", assetClass: "STK", currency: "USD", multiplier: 1, quantity: -111.4, price: 10.65, netCash: 1183.9, tradeDate: todayPT(), tradeTime: "09:30:18" }]}
             market={{
             indices: [

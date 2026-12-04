@@ -16,7 +16,8 @@
 //                   {"summary":true,"dry":true,"symbols":["NVDA"]} returns the text without storing it.
 //  {"trades":true}  every 5 minutes on weekdays: today's executions from the Trade Confirmation Flex query
 //                   into ibkr_trades, so the dashboard shows a buy or sale the same day (see syncTrades).
-//  {"history":true,"from":"2025-01-01","to":"2026-12-03"}  backfill ibkr_daily (value over time) from Flex.
+//  {"history":true,"from":"2025-01-01","to":"2026-12-03"}  backfill ibkr_daily (value over time) and ibkr_cash_tx
+//                   (deposits/withdrawals, dividends, ...) from Flex.
 //  push alerts   to admins' devices (push-send): after each quote refresh, a held stock that moved 5% / 10% from
 //                 yesterday's close; with the daily summary run, held stocks reporting on the next trading day.
 //  {"flex":true,"dry":true} / {"trades":true,"dry":true} / {"debug":true,"symbols":["AAPL"]}   look without writing anything.
@@ -29,7 +30,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk";
-import { parseFlexReply, parseFlexStatement, parseNavHistory, parseTradeConfirms, quoteSymbol, type FlexStatement, type FlexTrade } from "../_shared/flex.ts";
+import { parseCashTransactions, parseFlexReply, parseFlexStatement, parseNavHistory, parseTradeConfirms, quoteSymbol, type FlexCashTx, type FlexStatement, type FlexTrade } from "../_shared/flex.ts";
 
 const FLEX_TOKEN = Deno.env.get("IBKR_FLEX_TOKEN") ?? "";
 const FLEX_QUERY = Deno.env.get("IBKR_FLEX_QUERY_ID") ?? "";
@@ -59,9 +60,18 @@ async function getText(url: string, headers: Record<string, string> = {}): Promi
 }
 
 // ---------- Flex: holdings ----------
-async function fetchFlex(): Promise<FlexStatement> {
+async function fetchFlex(): Promise<FlexStatement & { cash_tx: FlexCashTx[] }> {
   if (!FLEX_QUERY) throw new Error("IBKR_FLEX_QUERY_ID not set");
-  return parseFlexStatement(await fetchFlexXml(FLEX_QUERY));
+  const xml = await fetchFlexXml(FLEX_QUERY);
+  return { ...parseFlexStatement(xml), cash_tx: parseCashTransactions(xml) };
+}
+
+// ibkr_cash_tx: deposits/withdrawals (so the page can show a real return), dividends, tax, interest, fees.
+async function saveCashTx(rows: FlexCashTx[]) {
+  if (!rows.length) return 0;
+  const { error } = await supabase.from("ibkr_cash_tx").upsert(rows.map((r) => ({ ...r, fetched_at: new Date().toISOString() })), { onConflict: "tx_id" });
+  if (error) throw new Error(`ibkr_cash_tx: ${error.message}`);
+  return rows.length;
 }
 
 // range: optional {from, to} as YYYYMMDD, overriding the query's own period (Flex Web Service fd/td).
@@ -474,16 +484,21 @@ async function saveHistory(rows: { day: string; nav: number; cash: number | null
 async function backfillHistory(from: string, to: string, dry: boolean) {
   if (!FLEX_QUERY) throw new Error("IBKR_FLEX_QUERY_ID not set");
   const rows: { day: string; nav: number; cash: number | null }[] = [];
+  const tx: FlexCashTx[] = [];
   for (let start = from; start <= to;) {
     const endMs = Math.min(Date.parse(`${start}T00:00:00Z`) + 364 * 86400e3, Date.parse(`${to}T00:00:00Z`));
     const end = new Date(endMs).toISOString().slice(0, 10);
-    rows.push(...parseNavHistory(await fetchFlexXml(FLEX_QUERY, { from: start.replace(/-/g, ""), to: end.replace(/-/g, "") })));
+    const xml = await fetchFlexXml(FLEX_QUERY, { from: start.replace(/-/g, ""), to: end.replace(/-/g, "") });
+    rows.push(...parseNavHistory(xml));
+    tx.push(...parseCashTransactions(xml));
     start = new Date(endMs + 86400e3).toISOString().slice(0, 10);
     await sleep(3000);   // Flex allows only a few requests a minute
   }
   const days = [...new Map(rows.filter((r) => r.nav !== 0).map((r) => [r.day, r])).values()];   // 0 = before the account was funded
-  if (dry) return { days: days.length, first: days[0] ?? null, last: days[days.length - 1] ?? null };
-  return { days: await saveHistory(days) };
+  const byType: Record<string, number> = {};
+  for (const t of tx) byType[t.type] = Math.round(((byType[t.type] ?? 0) + t.amount_base) * 100) / 100;
+  if (dry) return { days: days.length, first: days[0] ?? null, last: days[days.length - 1] ?? null, cash_tx: tx.length, by_type: byType };
+  return { days: await saveHistory(days), cash_tx: await saveCashTx(tx), by_type: byType };
 }
 
 // ---------- push alerts (admins' devices only, through push-send) ----------
@@ -631,6 +646,7 @@ Deno.serve(async (req: Request) => {
         if (body.dry) return json({ ok: true, dry: true, ...s });
         await saveFlex(s);
         if (s.report_date && s.nav !== null) await saveHistory([{ day: s.report_date, nav: s.nav, cash: s.cash }]).catch(() => 0);
+        await saveCashTx(s.cash_tx).catch(() => 0);
         const q = await refreshQuotes();
         return json({ ok: true, positions: s.positions.length, cash: s.cash, nav: s.nav, report_date: s.report_date, quotes: q });
       } catch (e) {

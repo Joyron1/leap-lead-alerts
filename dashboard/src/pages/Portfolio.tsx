@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { portfolio, type Account, type Position, type Trade } from "../lib/portfolio";
+import { portfolio, realReturn, type Account, type Position, type Trade } from "../lib/portfolio";
 import { fetchDaily, type DailyValue, type Market } from "../lib/api";
 import { PriceChart } from "./Stock";
 import { money, pct } from "../lib/format";
@@ -14,12 +14,14 @@ const qty = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 4 
 export const moneyIn = (base: string) => (n: number) => base === "USD" ? money(n)
   : new Intl.NumberFormat("en-US", { style: "currency", currency: base, maximumFractionDigits: 2 }).format(n).replace("-", "−");
 
-// The portfolio's value at each day's close (IBKR's own figure) over a chosen period, and the S&P 500's
-// change over the same days as context. The value includes deposits and withdrawals, so it is not a return.
+// Over a chosen period: the real return (value change minus the money deposited, chained day by day) next
+// to the S&P 500, or the portfolio's value itself (IBKR's own close figure), which includes deposits.
 const VALUE_RANGES = [{ key: "1m", label: "חודש", days: 31 }, { key: "3m", label: "3 חודשים", days: 92 }, { key: "all", label: "הכול", days: 0 }] as const;
+const signedPctOf = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + pct(Math.abs(n));
 export function ValueHistory({ base, load = fetchDaily }: { base: string; load?: () => Promise<DailyValue[]> }) {
   const [rows, setRows] = useState<DailyValue[] | null>(null);
   const [range, setRange] = useState<(typeof VALUE_RANGES)[number]["key"]>("3m");
+  const [mode, setMode] = useState<"ret" | "nav">("ret");
   useEffect(() => { load().then(setRows).catch(() => setRows([])); }, [load]);
   if (!rows || rows.length < 2) return null;
   const days = VALUE_RANGES.find((r) => r.key === range)!.days;
@@ -28,25 +30,46 @@ export function ValueHistory({ base, load = fetchDaily }: { base: string; load?:
   if (shown.length < 2) return null;
   const fmt = moneyIn(base);
   const first = shown[0], last = shown[shown.length - 1];
-  const spx = shown.filter((r) => r.spx !== null);
-  const spxChange = spx.length > 1 ? spx[spx.length - 1].spx! / spx[0].spx! - 1 : null;
-  const diff = last.nav - first.nav;
+  const rr = realReturn(shown);
+  const ret = rr.points[rr.points.length - 1].ret, spxChange = rr.points[rr.points.length - 1].spx;
+  const t = (day: string) => Date.parse(`${day}T21:00:00Z`);
+  const tone = (n: number | null) => (n === null || n === 0 ? "" : n > 0 ? "up" : "down");
   return (
     <section className="card">
       <div className="card-head">
-        <h2>שווי התיק לאורך זמן</h2>
+        <h2>{mode === "ret" ? "תשואת התיק מול S&P 500" : "שווי התיק לאורך זמן"}</h2>
         <div className="segmented" role="radiogroup" aria-label="תקופה">
           {VALUE_RANGES.map((r) => (
             <button key={r.key} role="radio" aria-checked={range === r.key} className={range === r.key ? "seg active" : "seg"} onClick={() => setRange(r.key)}>{r.label}</button>
           ))}
         </div>
       </div>
-      <PriceChart points={shown.map((r) => ({ t: Date.parse(`${r.day}T21:00:00Z`), c: r.nav }))} intraday={false} refLine={null} cost={null} dim={false} fmt={fmt} label="שווי" />
-      <p className="muted small">
-        מ-<span className="num">{fmt(first.nav)}</span> ב-{longDay(first.day)} ל-<span className="num">{fmt(last.nav)}</span> ב-{longDay(last.day)} (<span className="num">{diff >= 0 ? "+" : "−"}{fmt(Math.abs(diff))}</span>).
-        {spxChange !== null && <> מדד S&amp;P 500 באותם ימים: <span className="num">{spxChange >= 0 ? "+" : "−"}{pct(Math.abs(spxChange))}</span>.</>}
-        {" "}השווי כולל הפקדות ומשיכות, ולכן השינוי בו הוא לא תשואה ואי אפשר להשוות אותו ישירות למדד.
-      </p>
+      <div className="segmented" role="radiogroup" aria-label="תצוגה" style={{ marginBottom: 8 }}>
+        <button role="radio" aria-checked={mode === "ret"} className={mode === "ret" ? "seg active" : "seg"} onClick={() => setMode("ret")}>תשואה</button>
+        <button role="radio" aria-checked={mode === "nav"} className={mode === "nav" ? "seg active" : "seg"} onClick={() => setMode("nav")}>שווי</button>
+      </div>
+      {mode === "ret" ? <>
+        <PriceChart points={rr.points.map((p) => ({ t: t(p.day), c: p.ret }))} other={rr.points.map((p) => p.spx)} otherLabel="S&P 500"
+          intraday={false} refLine={0} cost={null} dim={false} fmt={signedPctOf} label="תשואה" />
+        <div className="tiles ret-tiles">
+          <div className="tile"><div className="tile-label"><i className="legend-solid" />התיק</div><div className={`tile-value num pf ${tone(ret)}`}>{signedPctOf(ret)}</div></div>
+          <div className="tile"><div className="tile-label"><i className="legend-dash" />S&amp;P 500</div><div className={`tile-value num pf ${tone(spxChange)}`}>{spxChange === null ? "—" : signedPctOf(spxChange)}</div></div>
+          <div className="tile"><div className="tile-label">רווח / הפסד בכסף</div><div className={`tile-value num pf ${tone(rr.gain)}`}>{rr.gain >= 0 ? "+" : "−"}{fmt(Math.abs(rr.gain))}</div>
+            {first.nav + rr.deposits > 0 && <div className="muted small num">{signedPctOf(rr.gain / (first.nav + rr.deposits))} מהכסף שבתיק ושהופקד</div>}</div>
+        </div>
+        <p className="muted small">
+          מ-{longDay(first.day)} עד {longDay(last.day)}. התשואה לא כוללת את הכסף שהופקד בתקופה
+          {rr.deposits !== 0 && <> (<span className="num">{fmt(rr.deposits)}</span>)</>}, ולכן אפשר להשוות אותה למדד.
+          היא מחושבת יום אחרי יום, כמו שמחשבים תשואה של קרן: כל תקופה נספרת באותו משקל, בלי קשר לכמה כסף היה בתיק באותו זמן.
+          לכן ירידה בתקופה שבה היה מעט כסף בתיק משפיעה עליה כמו ירידה בתקופה שבה היה הרבה. הרווח או ההפסד בכסף הוא השווי היום, פחות השווי בתחילת התקופה, פחות ההפקדות.
+        </p>
+      </> : <>
+        <PriceChart points={shown.map((r) => ({ t: t(r.day), c: r.nav }))} intraday={false} refLine={null} cost={null} dim={false} fmt={fmt} label="שווי" />
+        <p className="muted small">
+          מ-<span className="num">{fmt(first.nav)}</span> ב-{longDay(first.day)} ל-<span className="num">{fmt(last.nav)}</span> ב-{longDay(last.day)}.
+          {rr.deposits !== 0 && <> מתוך השינוי, <span className="num">{fmt(rr.deposits)}</span> הם הפקדות.</>}
+        </p>
+      </>}
     </section>
   );
 }

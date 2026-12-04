@@ -110,3 +110,40 @@ export function portfolio(positions: Position[], account: Account | null): Portf
     unquoted: rows.filter((r) => !r.quoted).length,
   };
 }
+
+// ---------- value over time, deposits and a real return ----------
+export type CashTx = { id: string; day: string; type: string; currency: string; amount: number; amountBase: number; symbol: string | null; description: string | null };
+export type DailyValue = { day: string; nav: number; spx: number | null; flow: number };   // flow: deposits − withdrawals counted on this day, base currency
+export const isDeposit = (type: string) => /deposit|withdraw/i.test(type);
+
+// Each deposit/withdrawal is counted on the first value day on or after it (a weekend deposit shows on Monday's value).
+// Money that arrived on or before the first value day is already inside that day's value.
+export function attachFlows(rows: DailyValue[], tx: CashTx[]): DailyValue[] {
+  const out = rows.map((r) => ({ ...r, flow: 0 }));
+  if (!out.length) return out;
+  for (const t of tx) {
+    if (!isDeposit(t.type) || t.day <= out[0].day) continue;
+    const i = out.findIndex((r) => r.day >= t.day);
+    if (i > 0) out[i].flow = Math.round((out[i].flow + t.amountBase) * 100) / 100;
+  }
+  return out;
+}
+
+// Time-weighted return: each day's change in value minus the money that came in that day, chained.
+// Deposits do not count as gains, and the result is comparable with an index. Also the S&P 500 over the
+// same days (carried over days without a close) and the money put in over the period.
+export function realReturn(rows: DailyValue[]): { points: { day: string; ret: number; spx: number | null }[]; deposits: number; gain: number } {
+  const points: { day: string; ret: number; spx: number | null }[] = [];
+  let growth = 1, deposits = 0, spx0: number | null = null, spxLast: number | null = null;
+  rows.forEach((r, i) => {
+    if (i > 0) {
+      const prev = rows[i - 1].nav;
+      if (prev > 0) growth *= (r.nav - r.flow) / prev;
+      deposits += r.flow;
+    }
+    if (r.spx !== null) { spx0 ??= r.spx; spxLast = r.spx; }
+    points.push({ day: r.day, ret: growth - 1, spx: spx0 !== null && spxLast !== null ? spxLast / spx0 - 1 : null });
+  });
+  const gain = rows.length ? rows[rows.length - 1].nav - rows[0].nav - deposits : 0;
+  return { points, deposits: Math.round(deposits * 100) / 100, gain: Math.round(gain * 100) / 100 };
+}
