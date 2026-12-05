@@ -48,6 +48,8 @@ const ptWeekday = new Intl.DateTimeFormat("he-IL", { timeZone: LEAP_TZ, weekday:
 const ilClock = new Intl.DateTimeFormat("he-IL", { timeZone: VIEW_TZ, hour: "2-digit", minute: "2-digit", hour12: false });
 export const leapDateTime = (ms: number) => ptDateTime.format(new Date(ms));
 export const leapTime = (ms: number) => ptTime.format(new Date(ms));
+const ptHour = new Intl.DateTimeFormat("he-IL", { timeZone: LEAP_TZ, hour: "2-digit", minute: "2-digit", hour12: false });
+export const leapHour = (ms: number) => ptHour.format(new Date(ms));
 export const leapClock = (ms: number) => ptClock.format(new Date(ms));
 export const leapWeekday = (ms: number) => ptWeekday.format(new Date(ms));
 export const israelClock = (ms: number) => ilClock.format(new Date(ms));

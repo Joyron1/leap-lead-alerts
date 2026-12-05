@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { niceTicks } from "../lib/format";
 
 export type Column = { key: string; label: string; value: number; detail?: string };
@@ -12,10 +12,11 @@ export function ColumnChart(props: {
   formatAxis: (n: number) => string;
   tickLabel: (c: Column) => string;
   caption: string;
+  extra?: ReactNode;   // a control shown next to the caption (e.g. the clock switch)
   height?: number;
   scale?: number;   // display units per data unit (currency rate) so axis ticks are round in what is shown
 }) {
-  const { data, format, formatAxis, tickLabel, caption, height = 240, scale = 1 } = props;
+  const { data, format, formatAxis, tickLabel, caption, extra, height = 240, scale = 1 } = props;
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
   const [active, setActive] = useState<number | null>(null);
@@ -45,6 +46,7 @@ export function ColumnChart(props: {
     <div className="chart">
       <div className="chart-bar">
         <span className="muted">{caption}</span>
+        {extra}
         <button className="link" onClick={() => setAsTable((t) => !t)}>{asTable ? "הצג גרף" : "הצג כטבלה"}</button>
       </div>
       {asTable ? (

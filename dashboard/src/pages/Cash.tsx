@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { WalletCard } from "../components/WalletCard";
 import { addWithdrawal, deleteWithdrawal } from "../lib/api";
 import { cashBox, type Day, type Withdrawal } from "../lib/data";
 import { displayCurrency, money, pct } from "../lib/format";
@@ -82,6 +83,9 @@ export function Cash({ days, withdrawals, onChanged, canEdit }: {
           </div>
         </div>
       </section>
+
+      {/* ---------- the balance over time, with withdrawals marked ---------- */}
+      <WalletCard days={days} withdrawals={withdrawals} chartOnly />
 
       {/* ---------- helpful figures ---------- */}
       <section className="cash-stats">

@@ -431,6 +431,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 }
 .chart-bar { gap: 10px; }
 .chart-bar .link { white-space: nowrap; flex: none; }
+.chart-bar > .muted { flex: 1; }
+.clock-switch { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: rgba(0, 0, 0, 0.22); flex: none; align-self: center; }
+.clock-switch button { border: none; background: none; color: var(--muted); padding: 4px 12px; border-radius: 999px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.clock-switch button.on { background: var(--series); color: var(--on-series); font-weight: 600; }
+@media (max-width: 560px) { .chart-bar { flex-wrap: wrap; } .chart-bar > .muted { flex-basis: 100%; } }
 @media (max-width: 860px) {
   /* labels such as "$2,500–$5,000" get the room they need before the bar does */
   .barlist li { grid-template-columns: fit-content(48%) 1fr auto; }
@@ -737,3 +742,4 @@ tr.row-link:hover td { background: var(--series-wash); }
 .contrib-track .neg { background: var(--bad); }
 @media (max-width: 560px) { .alloc-row { grid-template-columns: 56px 1fr 48px; } .alloc-row > :last-child { display: none; } .contrib-row { grid-template-columns: 56px 1fr 92px; } }
 .ret-tiles .tile { display: block; }
+.wallet-title { margin: 0; font-size: 16px; }

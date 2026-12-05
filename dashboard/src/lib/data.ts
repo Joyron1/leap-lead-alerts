@@ -1,5 +1,5 @@
 // Pure data logic: no network, so `npm run selftest` can exercise it. Fetching lives in api.ts.
-import { addDays, eachDay, pacificDay, pacificMidnight, israelHour, type Range } from "./time";
+import { addDays, eachDay, pacificDay, pacificMidnight, israelHour, leapHour, type Range } from "./time";
 
 // ---------- shapes ----------
 export type RawLead = {
@@ -113,11 +113,12 @@ export function monthlyPoints(days: Day[], from: string, to: string): Point[] {
 }
 
 // 24 one-hour buckets across the Leap day, labelled in Israel time (10:00 … 09:00 next morning).
-export function hourlyPoints(leads: Lead[], day: string): Point[] {
+// Buckets are always the hours of the Leap day; `clock` only picks how they are labelled.
+export function hourlyPoints(leads: Lead[], day: string, clock: "israel" | "leap" = "israel"): Point[] {
   const start = pacificMidnight(day);
   const pts: Point[] = Array.from({ length: 24 }, (_, h) => {
     const t = start + h * 3600e3;
-    return { key: String(t), label: israelHour(t), value: 0, leads: 0 };
+    return { key: String(t), label: clock === "leap" ? leapHour(t) : israelHour(t), value: 0, leads: 0 };
   });
   for (const l of leads) {
     if (l.day !== day) continue;

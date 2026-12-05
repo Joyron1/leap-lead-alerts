@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ColumnChart, type Column } from "../components/ColumnChart";
 import { BarList } from "../components/BarList";
 import { StatTile } from "../components/StatTile";
@@ -26,13 +27,19 @@ export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
   const accRate = (t: { leads: number; accepted: number }) => (t.leads ? t.accepted / t.leads : 0);
   const epl = (t: { leads: number; earnings: number }) => (t.leads ? t.earnings / t.leads : 0);
 
+  // Hour labels of the single-day chart: Leap's clock (California) by default, or Israel's; remembered on this device.
+  const [clock, setClock] = useState<"leap" | "israel">(() => (localStorage.getItem("hourClock") === "israel" ? "israel" : "leap"));
+  const pickClock = (c: "leap" | "israel") => { setClock(c); localStorage.setItem("hourClock", c); };
+  let hourly = false;
   let cols: Column[];
   let caption: string;
   let tickLabel: (c: Column) => string;
   if (range.from === range.to && range.from >= cover) {
     // A single Leap day (today or yesterday): break it down by hour.
-    cols = hourlyPoints(leads, range.from).map((p) => ({ key: p.key, label: p.label, value: p.value, detail: `${p.leads} לידים` }));
-    caption = `הכנסה לפי שעה ב-${longDay(range.from)}, שעון ישראל (היום של Leap מתחיל בחצות קליפורניה)`;
+    hourly = true;
+    cols = hourlyPoints(leads, range.from, clock).map((p) => ({ key: p.key, label: p.label, value: p.value, detail: `${p.leads} לידים` }));
+    caption = clock === "leap" ? `הכנסה לפי שעה ב-${longDay(range.from)}, שעון Leap (קליפורניה)`
+      : `הכנסה לפי שעה ב-${longDay(range.from)}, שעון ישראל (היום של Leap מתחיל בחצות קליפורניה)`;
     tickLabel = (c) => c.label;
   } else if (daysInclusive(range.from, range.to) > 92) {
     cols = monthlyPoints(days, range.from, range.to).map((p) => ({ key: p.key, label: p.label, value: p.value, detail: `${int(p.leads)} לידים` }));
@@ -90,7 +97,13 @@ export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
       </section>
 
       <section className="card">
-        <ColumnChart data={cols} format={money} formatAxis={moneyShort} tickLabel={tickLabel} caption={caption} scale={moneyScale()} />
+        <ColumnChart data={cols} format={money} formatAxis={moneyShort} tickLabel={tickLabel} caption={caption} scale={moneyScale()}
+          extra={hourly ? (
+            <span className="clock-switch" role="group" aria-label="איזה שעון">
+              <button type="button" className={clock === "leap" ? "on" : undefined} onClick={() => pickClock("leap")}>שעון Leap</button>
+              <button type="button" className={clock === "israel" ? "on" : undefined} onClick={() => pickClock("israel")}>שעון ישראל</button>
+            </span>
+          ) : undefined} />
       </section>
 
       <section className="card">

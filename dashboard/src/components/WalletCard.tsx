@@ -10,7 +10,8 @@ const SPANS = [{ n: 30, label: "30 יום" }, { n: 90, label: "90 יום" }, { n
 // that draws itself each time the app is opened or brought back to the front. Milestones on the line: dates
 // along the bottom, the highest and lowest balance as guide lines, every withdrawal as a marked drop, and a
 // readout of the day under the finger or the mouse.
-export function WalletCard({ days, withdrawals }: { days: Day[]; withdrawals: Withdrawal[] }) {
+// `chartOnly` (the cash page, whose hero already shows the balance) keeps just the chart under a title.
+export function WalletCard({ days, withdrawals, chartOnly = false }: { days: Day[]; withdrawals: Withdrawal[]; chartOnly?: boolean }) {
   const box = cashBox(days, withdrawals);
   const last = withdrawals[0];   // newest first
   const sinceLast = last ? days.filter((d) => d.day > last.on).reduce((s, d) => s + cents(d.earnings), 0) / 100 : box.earned;
@@ -65,9 +66,11 @@ export function WalletCard({ days, withdrawals }: { days: Day[]; withdrawals: Wi
 
   return (
     <section className="wallet">
-      <div className="tile-label">בקופה עכשיו</div>
-      <div className={`wallet-value num${box.balance < 0 ? " negative" : ""}`}>{money(box.balance)}</div>
-      <span className="chip-soft">+ <span className="num">{money(sinceLast)}</span> {last ? `מאז המשיכה ב-${longDay(last.on)}` : "מאז ההתחלה"}</span>
+      {chartOnly ? <h2 className="wallet-title">היתרה בקופה לאורך זמן</h2> : <>
+        <div className="tile-label">בקופה עכשיו</div>
+        <div className={`wallet-value num${box.balance < 0 ? " negative" : ""}`}>{money(box.balance)}</div>
+        <span className="chip-soft">+ <span className="num">{money(sinceLast)}</span> {last ? `מאז המשיכה ב-${longDay(last.on)}` : "מאז ההתחלה"}</span>
+      </>}
 
       <div className="wallet-span" role="group" aria-label="טווח הגרף">
         {SPANS.map((s) => (

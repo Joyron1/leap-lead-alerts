@@ -65,6 +65,7 @@ eq("site rows keep every site, with share", sr.map((s) => [s.key, s.leads, Math.
 const hp = hourlyPoints(leads, "2026-09-21");
 eq("hourly: 24 buckets, first labelled 10:00 Israel", [hp.length, hp[0].label], [24, "10:00"]);
 eq("hourly: 15:00Z = 08:00 PDT -> bucket 8, 16:00Z -> bucket 9", [hp[8].value, hp[9].value], [1.8, 27.8]);
+eq("hourly, Leap clock: first bucket 00:00, bucket 8 = 08:00", [hourlyPoints(leads, "2026-09-21", "leap")[0].label, hourlyPoints(leads, "2026-09-21", "leap")[8].label], ["00:00", "08:00"]);
 eq("loan label", leads[0].loan, "$100–$500");
 
 // --- cash box: the owner's own numbers, in float-hostile amounts ---
