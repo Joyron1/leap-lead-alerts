@@ -302,7 +302,7 @@ async function infoFor(symbol: string, excerpts = false) {
   const rec = Array.isArray(recs) && recs.length ? [...recs].sort((a, b) => String(b.period).localeCompare(String(a.period)))[0] : null;
   const next = Array.isArray(cal?.earningsCalendar)
     ? [...cal.earningsCalendar].filter((e) => typeof e?.date === "string").sort((a, b) => a.date.localeCompare(b.date))[0] : null;
-  return {
+  const out = {
     symbol,
     profile: profile?.name ? {
       name: s(profile.name), industry: s(profile.finnhubIndustry), exchange: s(profile.exchange), country: s(profile.country, 8),
@@ -318,9 +318,12 @@ async function infoFor(symbol: string, excerpts = false) {
     // Finnhub tags loosely related stories too: those that name the company or ticker come first.
     news: Array.isArray(news) ? news.filter((x) => typeof x?.url === "string" && x.url.startsWith("https://") && x.headline)
       .sort((a, b) => Number(about(b.headline)) - Number(about(a.headline)) || (b.datetime ?? 0) - (a.datetime ?? 0)).slice(0, 6)
-      .map((x) => ({ headline: s(x.headline, 220), source: s(x.source, 40), url: s(x.url, 500), at: (Number(x.datetime) || 0) * 1000,
+      .map((x) => ({ headline: s(x.headline, 220), source: s(x.source, 40), url: s(x.url, 500), at: (Number(x.datetime) || 0) * 1000, image: img(x.image),
         ...(excerpts ? { excerpt: s(x.summary, 400) } : {}) })) : [],
   };
+  // The page shows each story with its photo; the written summary (excerpts) has no use for it.
+  if (!excerpts) out.news = await withImages(out.news);
+  return out;
 }
 
 // The last quarterly reports of one stock: expected vs actual earnings per share and revenue (Finnhub), and
@@ -366,6 +369,48 @@ function pastReports(epsHist: any, pastCal: any, daily: any) {
     .sort((a, b) => b.year - a.year || b.quarter - a.quarter).slice(0, 8);
 }
 
+// A story's featured image as Finnhub gives it: kept only when it is a plain https URL (the page shows it as <img>).
+const img = (v: unknown): string | null => (typeof v === "string" && /^https:\/\/[^\s"'<>]+$/.test(v) && v.length <= 600 ? v : null);
+
+// Finnhub's image is often just the source's logo, so the story's own photo is read from the article page
+// (og:image / twitter:image). Google News redirect pages carry none; then Finnhub's image (often the source logo) stays. The
+// results (also misses) are kept per warm instance, so the 2-minute market refresh does not refetch.
+const GENERIC_IMG = /logo|\/rz\/stage\/p\/yahoo_finance|placeholder|default/i;
+const ogCache = new Map<string, string | null>();
+async function ogImage(url: string): Promise<string | null> {
+  if (ogCache.has(url)) return ogCache.get(url)!;
+  let found: string | null = null;
+  try {
+    const host = new URL(url).hostname;
+    if (host === "news.google.com" || /^[\d.]+$|^\[|localhost/i.test(host)) throw 0;
+    const r = await fetch(url, { headers: { "user-agent": UA, accept: "text/html" }, redirect: "follow", signal: AbortSignal.timeout(7000) });
+    if (r.ok && r.body && (r.headers.get("content-type") ?? "").includes("html")) {
+      // Read only up to the end of <head> (where the meta tags are); some pages are a megabyte long.
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let html = "";
+      while (html.length < 1_500_000) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        html += dec.decode(value, { stream: true });
+        if (/<\/head>/i.test(html.slice(-70_000))) break;
+      }
+      reader.cancel().catch(() => {});
+      for (const tag of html.match(/<meta\s[^>]*>/gi) ?? []) {
+        if (!/(property|name)=["'](og:image(:secure_url)?|twitter:image(:src)?)["']/i.test(tag)) continue;
+        const v = tag.match(/content=["']([^"']+)["']/i)?.[1]?.replace(/&amp;/g, "&");
+        const abs = v ? new URL(v, r.url).href : null;
+        if (img(abs) && !GENERIC_IMG.test(abs!)) { found = abs; break; }
+      }
+    }
+  } catch { /* no photo for this one */ }
+  if (ogCache.size > 500) ogCache.clear();
+  ogCache.set(url, found);
+  return found;
+}
+async function withImages<T extends { url: string; image: string | null }>(news: T[]): Promise<T[]> {
+  return await Promise.all(news.map(async (x) => ({ ...x, image: (await ogImage(x.url)) ?? x.image })));
+}
+
 // ---------- market overview: main indices + general headlines ----------
 const INDICES = [{ symbol: "^GSPC", name: "S&P 500" }, { symbol: "^IXIC", name: "Nasdaq" }, { symbol: "^DJI", name: "Dow Jones" }];
 
@@ -386,7 +431,7 @@ async function marketOverview() {
       return { ...ix, price, prevClose: prev > 0 ? prev : null, at: (Number(m.regularMarketTime) || 0) * 1000 || null, points };
     } catch { return null; }
   }))).filter((x) => x !== null);
-  let news: { headline: string; source: string; url: string; at: number }[] = [];
+  let news: { headline: string; source: string; url: string; at: number; image: string | null }[] = [];
   if (FINNHUB_KEY) {
     try {
       const raw = JSON.parse(await getText("https://finnhub.io/api/v1/news?category=general", { "x-finnhub-token": FINNHUB_KEY }));
@@ -396,11 +441,11 @@ async function marketOverview() {
         // deno-lint-ignore no-explicit-any
         .sort((a: any, b: any) => (b.datetime ?? 0) - (a.datetime ?? 0)).slice(0, 8)
         // deno-lint-ignore no-explicit-any
-        .map((x: any) => ({ headline: s(x.headline, 220).replace(/\s+[-|]\s+(Reuters|CNBC|MarketWatch|Bloomberg)\s*$/i, ""), source: s(x.source, 40), url: s(x.url, 500), at: (Number(x.datetime) || 0) * 1000 }));
+        .map((x: any) => ({ headline: s(x.headline, 220).replace(/\s+[-|]\s+(Reuters|CNBC|MarketWatch|Bloomberg)\s*$/i, ""), source: s(x.source, 40), url: s(x.url, 500), at: (Number(x.datetime) || 0) * 1000, image: img(x.image) }));
     } catch { /* the indices are still worth showing */ }
   }
   if (!indices.length && !news.length) throw new Error("no market data right now");
-  return { indices, news };
+  return { indices, news: await withImages(news) };
 }
 
 // ---------- daily written summary (Claude) ----------

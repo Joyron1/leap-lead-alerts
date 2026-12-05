@@ -600,9 +600,15 @@ tr.row-link:hover td { background: var(--series-wash); }
 .news { list-style: none; margin: 0; padding: 0; }
 .news li { padding: 10px 0; border-top: 1px solid var(--grid); }
 .news li:first-child { border-top: 0; padding-top: 2px; }
-.news a { display: block; color: var(--ink); text-decoration: none; font-weight: 500; text-align: left; overflow-wrap: anywhere; }
-.news a:hover { color: var(--series); text-decoration: underline; }
-.news small { display: block; font-size: 12px; margin-top: 2px; }
+.news-item { display: flex; gap: 12px; align-items: flex-start; color: var(--ink); text-decoration: none; }
+.news-img { flex: none; width: 112px; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; background: var(--grid); }
+.news-img.logo { object-fit: contain; padding: 10px; background: #fff; }
+.news-img.empty { display: grid; place-items: center; font-weight: 700; font-size: 20px; color: var(--muted); }
+.news-text { min-width: 0; flex: 1; }
+.news-title { display: block; font-weight: 500; text-align: left; overflow-wrap: anywhere; line-height: 1.4; }
+.news-item:hover .news-title { color: var(--series); text-decoration: underline; }
+.news small { display: block; font-size: 12px; margin-top: 4px; }
+@media (max-width: 560px) { .news-img { width: 88px; } }
 .forecast { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; }
 .forecast .tile-value { margin: 2px 0; }
 .forecast p { margin: 0; max-width: 46ch; }
@@ -616,11 +622,19 @@ tr.row-link:hover td { background: var(--series-wash); }
 .ret-tiles .tile-value { font-size: 20px; }
 
 /* ---------- holding cards carousel ---------- */
-.hc-wrap { position: relative; min-width: 0; max-width: 100%; }
-.hc-nav { position: absolute; top: -40px; inset-inline-end: 0; display: flex; gap: 6px; }
-.hc-row-scroll { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 2px 2px 10px; scrollbar-width: thin; overscroll-behavior-x: contain; }
-.hc-card { flex: 0 0 min(300px, 82vw); scroll-snap-align: start; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; position: relative; overflow: hidden; transition: border-color .15s; }
+/* The card width is set from the row width so the next card always shows a slice (about a fifth of a card):
+   1.2 cards on a phone, then 2.25, 3.3 and 4.3 as the row gets wider. */
+.hc-wrap { position: relative; min-width: 0; max-width: 100%; container-type: inline-size; }
+.hc-row-scroll { --hc-n: 1.2; display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 2px 2px 6px;
+  scrollbar-width: none; overscroll-behavior-x: contain; cursor: grab; user-select: none; -webkit-user-select: none; }
+.hc-row-scroll::-webkit-scrollbar { display: none; }
+.hc-row-scroll.dragging { scroll-snap-type: none; cursor: grabbing; }
+.hc-row-scroll.dragging .hc-card { pointer-events: none; }
+@container (min-width: 620px) { .hc-row-scroll { --hc-n: 2.25; } }
+@container (min-width: 940px) { .hc-row-scroll { --hc-n: 3.3; } }
+@container (min-width: 1240px) { .hc-row-scroll { --hc-n: 4.3; } }
+.hc-card { flex: 0 0 calc((100% - 12px * (var(--hc-n) - 0.2)) / var(--hc-n)); min-width: 0; scroll-snap-align: start; cursor: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; position: relative; overflow: hidden; transition: border-color .15s; }
 .hc-card:hover { border-color: var(--series); }
 .hc-card:focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
 .hc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }

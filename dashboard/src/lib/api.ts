@@ -125,7 +125,7 @@ export type StockInfo = {
   analysts: { period: string; strongBuy: number; buy: number; hold: number; sell: number; strongSell: number } | null;
   earnings: { date: string; hour: string; epsEstimate: number | null; revenueEstimate?: number | null } | null;
   reports: Report[];
-  news: { headline: string; source: string; url: string; at: number }[];
+  news: { headline: string; source: string; url: string; at: number; image?: string | null }[];
 };
 // One past quarterly report: expected vs actual, and the share price's move on the first trading day after it.
 export type Report = {
@@ -159,7 +159,7 @@ export async function fetchStockSummary(symbol: string): Promise<StockSummary | 
 
 export type Market = {
   indices: { symbol: string; name: string; price: number; prevClose: number | null; at: number | null; points: number[] }[];
-  news: { headline: string; source: string; url: string; at: number }[];
+  news: { headline: string; source: string; url: string; at: number; image?: string | null }[];
 };
 // The main US indices and general market headlines for the top of the portfolio page (same admin-only function).
 export async function fetchMarket(): Promise<Market> {

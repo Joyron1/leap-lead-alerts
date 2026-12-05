@@ -5,6 +5,7 @@ import { HoldingCards } from "../components/HoldingCards";
 import { PriceChart } from "./Stock";
 import { money, pct } from "../lib/format";
 import { longDay, relativeHe } from "../lib/time";
+import { NewsList } from "../components/NewsList";
 
 const LIVE_MS = 6 * 60e3;   // quotes arrive every 2 minutes while the US market is open
 const israelClock = (ts: number) =>
@@ -165,14 +166,7 @@ export function Portfolio({ section = "home", positions, account, onOpen, market
         <section className="card">
           <h2>חדשות השוק</h2>
           {market && market.news.length > 0 ? (
-            <ul className="news">
-              {market.news.map((x) => (
-                <li key={x.url}>
-                  <a href={x.url} target="_blank" rel="noopener noreferrer" dir="ltr">{x.headline}</a>
-                  <small className="muted">{x.source}{x.at ? ` · ${relativeHe(x.at)}` : ""}</small>
-                </li>
-              ))}
-            </ul>
+            <NewsList items={market.news} />
           ) : <p className="muted">{market ? "אין כרגע כותרות." : "טוען…"}</p>}
         </section>
         <p className="note small">חדשות על מניה מסוימת מופיעות בעמוד שלה: לחיצה על כרטיס בלשונית "התיק".</p>

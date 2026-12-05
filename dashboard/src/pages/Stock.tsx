@@ -4,6 +4,7 @@ import { longDay, relativeHe } from "../lib/time";
 import type { Account, Holding } from "../lib/portfolio";
 import { pct } from "../lib/format";
 import { moneyIn } from "./Portfolio";
+import { NewsList } from "../components/NewsList";
 
 export const STOCK_RANGES = [
   { key: "1d", label: "יום" }, { key: "5d", label: "שבוע" }, { key: "1mo", label: "חודש" },
@@ -166,14 +167,7 @@ export function Stock({ holding, account, onBack, load = fetchStockChart, loadIn
       {info && info.news.length > 0 && (
         <section className="card">
           <h2>חדשות אחרונות</h2>
-          <ul className="news">
-            {info.news.map((x) => (
-              <li key={x.url}>
-                <a href={x.url} target="_blank" rel="noopener noreferrer" dir="ltr">{x.headline}</a>
-                <small className="muted">{x.source}{x.at ? ` · ${relativeHe(x.at)}` : ""}</small>
-              </li>
-            ))}
-          </ul>
+          <NewsList items={info.news} />
         </section>
       )}
 

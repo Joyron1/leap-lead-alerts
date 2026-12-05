@@ -106,7 +106,7 @@ function Preview() {
             { year: 2026, quarter: 4, period: "2026-01-31", date: null, hour: "", epsActual: 0.89, epsEstimate: 0.84, revenueActual: null, revenueEstimate: null, move: null },
           ],
           news: [
-            { headline: "Example headline: chipmaker reports record data-center revenue (synthetic)", source: "Example Wire", url: "https://example.com/1", at: Date.now() - 2 * 3600e3 },
+            { headline: "Example headline: chipmaker reports record data-center revenue (synthetic)", source: "Example Wire", url: "https://example.com/1", image: "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20160%20100%22%3E%3Crect%20width%3D%22160%22%20height%3D%22100%22%20fill%3D%22%233b6fd8%22%2F%3E%3Ccircle%20cx%3D%22110%22%20cy%3D%2240%22%20r%3D%2222%22%20fill%3D%22%23fff%22%20opacity%3D%22.5%22%2F%3E%3C%2Fsvg%3E", at: Date.now() - 2 * 3600e3 },
             { headline: "Example headline: analysts weigh export rules and next-generation supply (synthetic)", source: "Example Daily", url: "https://example.com/2", at: Date.now() - 26 * 3600e3 },
           ],
         })} />
@@ -128,7 +128,7 @@ function Preview() {
               { symbol: "^DJI", name: "Dow Jones", price: 47120.6, prevClose: 47005.33, at: Date.now() - 4 * 60e3, points: Array.from({ length: 40 }, (_, i) => 47000 + Math.sin(i / 5) * 60 + i * 3) },
             ],
             news: [
-              { headline: "Example headline: stocks edge higher ahead of jobs report (synthetic)", source: "Example Wire", url: "https://example.com/m1", at: Date.now() - 40 * 60e3 },
+              { headline: "Example headline: stocks edge higher ahead of jobs report (synthetic)", source: "Example Wire", url: "https://example.com/m1", image: "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20160%20100%22%3E%3Crect%20width%3D%22160%22%20height%3D%22100%22%20fill%3D%22%232f9e6b%22%2F%3E%3Ccircle%20cx%3D%22110%22%20cy%3D%2240%22%20r%3D%2222%22%20fill%3D%22%23fff%22%20opacity%3D%22.5%22%2F%3E%3C%2Fsvg%3E", at: Date.now() - 40 * 60e3 },
               { headline: "Example headline: treasury yields slip as traders weigh rate path (synthetic)", source: "Example Daily", url: "https://example.com/m2", at: Date.now() - 3 * 3600e3 },
             ],
           }} /> : <Portfolio positions={[]} account={null} />}
