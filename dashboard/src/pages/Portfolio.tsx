@@ -7,6 +7,19 @@ import { money, pct } from "../lib/format";
 import { longDay, relativeHe } from "../lib/time";
 import { NewsList } from "../components/NewsList";
 
+// The groups of the "מדדים" tab, in page order (the group key comes from ibkr-sync's INDICES).
+const MARKET_GROUPS = [
+  { key: "us", title: "מדדים בארה״ב", prefix: "" }, { key: "il", title: "מדדי תל אביב", prefix: "" },
+  { key: "metal", title: "מתכות (דולר)", prefix: "$" }, { key: "fx", title: "מטבעות", prefix: "₪" }, { key: "crypto", title: "קריפטו (דולר)", prefix: "$" },
+];
+// Two decimals for a market's daily move, so a quiet day reads +0.03%, not +0%.
+const marketPct = (d: number) => (d > 0 ? "+" : d < 0 ? "−" : "") + Math.abs(d * 100).toFixed(2) + "%";
+// Exchange rates need 4 decimals, small coins more, everything else 2.
+function marketNum(v: number, group: string) {
+  const d = group === "fx" ? 4 : v !== 0 && Math.abs(v) < 1 ? 4 : v >= 10000 && group === "crypto" ? 0 : 2;
+  return v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
 const LIVE_MS = 6 * 60e3;   // quotes arrive every 2 minutes while the US market is open
 const israelClock = (ts: number) =>
   new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ts));
@@ -139,22 +152,31 @@ export function Portfolio({ section = "home", positions, account, onOpen, market
   if (section === "indices") {
     return (
       <div className="stack">
-        <h2 className="section-title">המדדים בארה״ב</h2>
         {market && market.indices.length > 0 ? <>
-          <div className="indices">
-            {market.indices.map((ix) => {
-              const d = ix.prevClose ? ix.price / ix.prevClose - 1 : null;
-              return (
-                <div className="tile index-tile" key={ix.symbol}>
-                  <div className="tile-label"><bdi>{ix.name}</bdi></div>
-                  <div className="tile-value num">{ix.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                  <div className={`delta num pf${tone(d)}`}>{d === null || !ix.prevClose ? "—" : <>{arrow(d)} {signedPct(d)} <span className="muted">({(ix.price - ix.prevClose > 0 ? "+" : "−") + Math.abs(ix.price - ix.prevClose).toLocaleString("en-US", { maximumFractionDigits: 2 })})</span></>}</div>
-                  <IndexLine points={ix.points} base={ix.prevClose} down={d !== null && d < 0} />
+          {MARKET_GROUPS.map((g) => {
+            const list = market.indices.filter((ix) => (ix.group ?? "us") === g.key);
+            if (!list.length) return null;
+            return (
+              <section key={g.key} className="market-group">
+                <h2 className="section-title">{g.title}</h2>
+                <div className="indices">
+                  {list.map((ix) => {
+                    const d = ix.prevClose ? ix.price / ix.prevClose - 1 : null;
+                    const fmt = (v: number) => marketNum(v, g.key);
+                    return (
+                      <div className="tile index-tile" key={ix.symbol}>
+                        <div className="tile-label"><bdi>{ix.name}</bdi></div>
+                        <div className="tile-value num" dir="ltr">{g.prefix}{fmt(ix.price)}</div>
+                        <div className={`delta num pf${tone(d)}`}>{d === null || !ix.prevClose ? "—" : <>{arrow(d)} {marketPct(d)} <span className="muted">({(ix.price - ix.prevClose > 0 ? "+" : "−") + fmt(Math.abs(ix.price - ix.prevClose))})</span></>}</div>
+                        <IndexLine points={ix.points} base={ix.prevClose} down={d !== null && d < 0} />
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-          {market.indices[0].at !== null && <p className="muted small indices-cap">שינוי מול הסגירה הקודמת, מעודכן {relativeHe(market.indices[0].at)}. מתעדכן כל 2 דקות כשהעמוד פתוח.</p>}
+              </section>
+            );
+          })}
+          <p className="muted small indices-cap">שינוי מול הסגירה הקודמת (בקריפטו: מול חצות UTC). המתכות הן חוזי העתיד הקרובים, בדולר. המחירים מ-Yahoo ועשויים להתעכב בכמה דקות. מתעדכן כל 2 דקות כשהעמוד פתוח.</p>
         </> : <section className="card"><p className="muted">{market ? "המדדים לא התקבלו כרגע." : "טוען את המדדים…"}</p></section>}
       </div>
     );

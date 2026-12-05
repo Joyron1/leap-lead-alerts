@@ -158,7 +158,7 @@ export async function fetchStockSummary(symbol: string): Promise<StockSummary | 
 }
 
 export type Market = {
-  indices: { symbol: string; name: string; price: number; prevClose: number | null; at: number | null; points: number[] }[];
+  indices: { symbol: string; name: string; group?: string; price: number; prevClose: number | null; at: number | null; points: number[] }[];
   news: { headline: string; source: string; url: string; at: number; image?: string | null }[];
 };
 // The main US indices and general market headlines for the top of the portfolio page (same admin-only function).

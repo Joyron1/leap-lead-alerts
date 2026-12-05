@@ -385,22 +385,25 @@ async function ogImage(url: string): Promise<string | null> {
     if (host === "news.google.com" || /^[\d.]+$|^\[|localhost/i.test(host)) throw 0;
     const r = await fetch(url, { headers: { "user-agent": UA, accept: "text/html" }, redirect: "follow", signal: AbortSignal.timeout(7000) });
     if (r.ok && r.body && (r.headers.get("content-type") ?? "").includes("html")) {
-      // Read only up to the end of <head> (where the meta tags are); some pages are a megabyte long.
+      // Read chunk by chunk and stop at the first usable image tag or the end of <head>; some pages are a megabyte
+      // long and the free tier allows little CPU, so only each new chunk (plus a small overlap) is scanned.
       const reader = r.body.getReader(), dec = new TextDecoder();
-      let html = "";
-      while (html.length < 1_500_000) {
+      let tail = "", read = 0;
+      while (read < 1_200_000 && !found) {
         const { done, value } = await reader.read();
         if (done) break;
-        html += dec.decode(value, { stream: true });
-        if (/<\/head>/i.test(html.slice(-70_000))) break;
+        read += value.length;
+        const part = tail + dec.decode(value, { stream: true });
+        for (const tag of part.match(/<meta\s[^>]*>/gi) ?? []) {
+          if (!/(property|name)=["'](og:image(:secure_url)?|twitter:image(:src)?)["']/i.test(tag)) continue;
+          const v = tag.match(/content=["']([^"']+)["']/i)?.[1]?.replace(/&amp;/g, "&");
+          const abs = v ? new URL(v, r.url).href : null;
+          if (img(abs) && !GENERIC_IMG.test(abs!)) { found = abs; break; }
+        }
+        if (/<\/head>/i.test(part)) break;
+        tail = part.slice(-2000);
       }
       reader.cancel().catch(() => {});
-      for (const tag of html.match(/<meta\s[^>]*>/gi) ?? []) {
-        if (!/(property|name)=["'](og:image(:secure_url)?|twitter:image(:src)?)["']/i.test(tag)) continue;
-        const v = tag.match(/content=["']([^"']+)["']/i)?.[1]?.replace(/&amp;/g, "&");
-        const abs = v ? new URL(v, r.url).href : null;
-        if (img(abs) && !GENERIC_IMG.test(abs!)) { found = abs; break; }
-      }
     }
   } catch { /* no photo for this one */ }
   if (ogCache.size > 500) ogCache.clear();
@@ -408,11 +411,23 @@ async function ogImage(url: string): Promise<string | null> {
   return found;
 }
 async function withImages<T extends { url: string; image: string | null }>(news: T[]): Promise<T[]> {
-  return await Promise.all(news.map(async (x) => ({ ...x, image: (await ogImage(x.url)) ?? x.image })));
+  // At most 4 pages at a time, for the same reason.
+  const out: T[] = [];
+  for (let i = 0; i < news.length; i += 4)
+    out.push(...await Promise.all(news.slice(i, i + 4).map(async (x) => ({ ...x, image: (await ogImage(x.url)) ?? x.image }))));
+  return out;
 }
 
 // ---------- market overview: main indices + general headlines ----------
-const INDICES = [{ symbol: "^GSPC", name: "S&P 500" }, { symbol: "^IXIC", name: "Nasdaq" }, { symbol: "^DJI", name: "Dow Jones" }];
+// Yahoo chart symbols, shown in groups on the page's "מדדים" tab. Metals are the front-month futures.
+const INDICES = [
+  { symbol: "^GSPC", name: "S&P 500", group: "us" }, { symbol: "^IXIC", name: "Nasdaq", group: "us" }, { symbol: "^DJI", name: "Dow Jones", group: "us" },
+  { symbol: "TA35.TA", name: "ת\"א 35", group: "il" }, { symbol: "TA90.TA", name: "ת\"א 90", group: "il" }, { symbol: "^TA125.TA", name: "ת\"א 125", group: "il" },
+  { symbol: "GC=F", name: "זהב", group: "metal" }, { symbol: "SI=F", name: "כסף", group: "metal" }, { symbol: "HG=F", name: "נחושת", group: "metal" }, { symbol: "PL=F", name: "פלטינה", group: "metal" },
+  { symbol: "ILS=X", name: "דולר / שקל", group: "fx" }, { symbol: "EURILS=X", name: "יורו / שקל", group: "fx" },
+  { symbol: "BTC-USD", name: "ביטקוין", group: "crypto" }, { symbol: "ETH-USD", name: "את'ריום", group: "crypto" }, { symbol: "XRP-USD", name: "XRP", group: "crypto" },
+  { symbol: "SOL-USD", name: "סולנה", group: "crypto" }, { symbol: "BNB-USD", name: "BNB", group: "crypto" },
+];
 
 // Each part is optional: an index or the news that fails is simply missing from the answer.
 async function marketOverview() {
@@ -427,7 +442,7 @@ async function marketOverview() {
       const prev = Number(m.chartPreviousClose ?? m.previousClose);
       const closes = ((res?.indicators?.quote?.[0]?.close ?? []) as (number | null)[]).filter((c): c is number => typeof c === "number" && c > 0);
       const step = Math.max(1, Math.ceil(closes.length / 40));
-      const points = closes.filter((_, i) => i % step === 0 || i === closes.length - 1).map((c) => Math.round(c * 100) / 100);
+      const points = closes.filter((_, i) => i % step === 0 || i === closes.length - 1).map((c) => Math.round(c * 1e4) / 1e4);
       return { ...ix, price, prevClose: prev > 0 ? prev : null, at: (Number(m.regularMarketTime) || 0) * 1000 || null, points };
     } catch { return null; }
   }))).filter((x) => x !== null);
@@ -439,13 +454,18 @@ async function marketOverview() {
       // deno-lint-ignore no-explicit-any
       news = (Array.isArray(raw) ? raw : []).filter((x: any) => typeof x?.url === "string" && x.url.startsWith("https://") && x.headline)
         // deno-lint-ignore no-explicit-any
-        .sort((a: any, b: any) => (b.datetime ?? 0) - (a.datetime ?? 0)).slice(0, 8)
+        .sort((a: any, b: any) => (b.datetime ?? 0) - (a.datetime ?? 0)).slice(0, 24)
         // deno-lint-ignore no-explicit-any
         .map((x: any) => ({ headline: s(x.headline, 220).replace(/\s+[-|]\s+(Reuters|CNBC|MarketWatch|Bloomberg)\s*$/i, ""), source: s(x.source, 40), url: s(x.url, 500), at: (Number(x.datetime) || 0) * 1000, image: img(x.image) }));
     } catch { /* the indices are still worth showing */ }
   }
   if (!indices.length && !news.length) throw new Error("no market data right now");
-  return { indices, news: await withImages(news) };
+  // The page shows each story with its photo: of the latest 24, the 8 newest that have a real photo (not a source
+  // logo), topped up with the newest others when fewer have one. Google News links (most Reuters stories) never do.
+  const pics = await withImages(news);
+  const real = (x: { image: string | null }) => !!x.image && !GENERIC_IMG.test(x.image);
+  const pick = [...pics.filter(real), ...pics.filter((x) => !real(x))].slice(0, 8).sort((a, b) => b.at - a.at);
+  return { indices, news: pick };
 }
 
 // ---------- daily written summary (Claude) ----------
