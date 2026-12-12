@@ -2,8 +2,7 @@ import { useState } from "react";
 import { ColumnChart, type Column } from "../components/ColumnChart";
 import { BarList } from "../components/BarList";
 import { StatTile } from "../components/StatTile";
-import { WalletCard } from "../components/WalletCard";
-import { dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Day, type Lead, type Withdrawal } from "../lib/data";
+import { dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Bucket, type Day, type Lead } from "../lib/data";
 import { fireMarks, int, money, moneyScale, moneyShort, pct } from "../lib/format";
 import { daysInclusive, leapTime, longDay, monthLabel, pacificMidnight, relativeHe, shortDay, todayPT, type Range } from "../lib/time";
 import { monthForecast } from "../lib/analytics";
@@ -18,8 +17,25 @@ const STATE_NAMES: Record<string, string> = {
   VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
 };
 
-export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
-  leads: Lead[]; days: Day[]; cover: string; range: Range; onSite: (host: string) => void; withdrawals: Withdrawal[];
+type TopBy = "value" | "leads";
+
+// The top-sites / top-states lists rank by money or by number of leads; each list remembers its choice on this device.
+function useTopBy(key: string): [TopBy, (v: TopBy) => void] {
+  const [v, setV] = useState<TopBy>(() => (localStorage.getItem(key) === "leads" ? "leads" : "value"));
+  return [v, (n) => { setV(n); localStorage.setItem(key, n); }];
+}
+
+function TopSwitch({ value, onChange }: { value: TopBy; onChange: (v: TopBy) => void }) {
+  return (
+    <span className="clock-switch" role="group" aria-label="דירוג לפי">
+      <button type="button" className={value === "value" ? "on" : undefined} onClick={() => onChange("value")}>הכנסה</button>
+      <button type="button" className={value === "leads" ? "on" : undefined} onClick={() => onChange("leads")}>לידים</button>
+    </span>
+  );
+}
+
+export function Overview({ leads, days, cover, range, onSite }: {
+  leads: Lead[]; days: Day[]; cover: string; range: Range; onSite: (host: string) => void;
 }) {
   const { cur, prev } = periodTotals(range, days, leads);
   const today = todayPT();
@@ -55,16 +71,25 @@ export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
   const recent = leads.filter((l) => l.day >= range.from && l.day <= range.to).slice(0, 6);   // leads are newest first
   const bFrom = range.from < cover ? cover : range.from;
   const partial = range.from < cover;
-  const sites = groupBy(leads, bFrom, range.to, (l) => l.host).map((b) => ({
-    key: b.key, label: shortSite(b.key), value: b.earnings, detail: `${b.leads} לידים`, onClick: () => onSite(b.key),
+  const [sitesBy, setSitesBy] = useTopBy("topSitesBy");
+  const [statesBy, setStatesBy] = useTopBy("topStatesBy");
+  const rank = (bs: Bucket[], by: TopBy) => (by === "leads" ? [...bs].sort((x, y) => y.leads - x.leads || y.earnings - x.earnings) : bs);
+  const row = (k: Bucket, by: TopBy) => ({ value: by === "leads" ? k.leads : k.earnings, detail: by === "leads" ? money(k.earnings) : `${k.leads} לידים` });
+  const sites = rank(groupBy(leads, bFrom, range.to, (l) => l.host), sitesBy).map((k) => ({
+    key: k.key, label: shortSite(k.key), ...row(k, sitesBy), onClick: () => onSite(k.key),
   }));
-  const states = groupBy(leads, bFrom, range.to, (l) => l.state).map((b) => ({
-    key: b.key, label: `${b.key} · ${STATE_NAMES[b.key] ?? ""}`, value: b.earnings, detail: `${b.leads} לידים`,
+  const states = rank(groupBy(leads, bFrom, range.to, (l) => l.state), statesBy).map((k) => ({
+    key: k.key, label: `${k.key} · ${STATE_NAMES[k.key] ?? ""}`, ...row(k, statesBy),
   }));
 
   return (
     <div className="stack">
-      <WalletCard days={days} withdrawals={withdrawals} />
+      <section className="tiles">
+        <StatTile hero label="הכנסה" value={money(cur.earnings)} cur={cur.earnings} prev={prev?.earnings ?? null} prevLabel={range.prevLabel} />
+        <StatTile label="לידים" value={int(cur.leads)} cur={cur.leads} prev={prev?.leads ?? null} prevLabel={range.prevLabel} />
+        <StatTile label="הכנסה לליד (EPL)" value={money(epl(cur))} cur={epl(cur)} prev={prev ? epl(prev) : null} prevLabel={range.prevLabel} />
+        <StatTile label="אחוז אישור" value={pct(accRate(cur))} cur={accRate(cur)} prev={prev ? accRate(prev) : null} prevLabel={range.prevLabel} />
+      </section>
 
       {fc.pace > 0 && (
         <section className="card forecast">
@@ -88,13 +113,6 @@ export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
           </p>
         </section>
       )}
-
-      <section className="tiles">
-        <StatTile hero label="הכנסה" value={money(cur.earnings)} cur={cur.earnings} prev={prev?.earnings ?? null} prevLabel={range.prevLabel} />
-        <StatTile label="לידים" value={int(cur.leads)} cur={cur.leads} prev={prev?.leads ?? null} prevLabel={range.prevLabel} />
-        <StatTile label="הכנסה לליד (EPL)" value={money(epl(cur))} cur={epl(cur)} prev={prev ? epl(prev) : null} prevLabel={range.prevLabel} />
-        <StatTile label="אחוז אישור" value={pct(accRate(cur))} cur={accRate(cur)} prev={prev ? accRate(prev) : null} prevLabel={range.prevLabel} />
-      </section>
 
       <section className="card">
         <ColumnChart data={cols} format={money} formatAxis={moneyShort} tickLabel={tickLabel} caption={caption} scale={moneyScale()}
@@ -126,12 +144,12 @@ export function Overview({ leads, days, cover, range, onSite, withdrawals }: {
 
       <section className="two-col">
         <div className="card">
-          <h2>אתרים מובילים</h2>
-          <BarList items={sites} format={money} />
+          <div className="card-head"><h2>אתרים מובילים</h2><TopSwitch value={sitesBy} onChange={setSitesBy} /></div>
+          <BarList items={sites} format={sitesBy === "leads" ? int : money} />
         </div>
         <div className="card">
-          <h2>מדינות מובילות</h2>
-          <BarList items={states} format={money} />
+          <div className="card-head"><h2>מדינות מובילות</h2><TopSwitch value={statesBy} onChange={setStatesBy} /></div>
+          <BarList items={states} format={statesBy === "leads" ? int : money} />
         </div>
       </section>
     </div>

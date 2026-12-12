@@ -363,7 +363,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
               : <Portfolio section={pfTab} positions={pf.positions} account={pf.account} onOpen={setStock} market={market} todayTrades={pf.todayTrades} />;
           })())}
         {world === "snap" && <>
-        {tab === "overview" && <Overview leads={leads} days={days} cover={cover} range={range} onSite={openSite} withdrawals={withdrawals} />}
+        {tab === "overview" && <Overview leads={leads} days={days} cover={cover} range={range} onSite={openSite} />}
         {tab === "analytics" && <Analytics leads={leads} days={days} cover={cover} range={range} />}
         {tab === "sites" && <Sites leads={leads} cover={cover} range={range} today={today} onSite={openSite} />}
         {tab === "leads" && <Leads leads={leads} cover={cover} range={range} site={site} setSite={setSite} />}
