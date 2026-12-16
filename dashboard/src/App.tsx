@@ -41,7 +41,9 @@ const store = {
   get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
-const isFinal = (l: Lead) => l.status === "accepted" || l.status === "rejected";
+// A lead is announced once, when lead-alert or leap-sync set announced_at: the same moment as Telegram and push.
+const isAnnounced = (l: Lead) => l.announcedAt !== null;
+const isPaidCpa = (l: Lead) => l.paidAt !== null && l.announcedAt !== null;
 
 export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -129,20 +131,27 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     pushState().then(setPush).catch(() => {});
     void refreshPush();
   }, []);
-  const knownFinal = useRef<Set<string> | null>(null);   // null until the first load has seeded it
+  const knownFinal = useRef<Set<string> | null>(null);   // announced leads; null until the first load has seeded it
+  const knownPaid = useRef<Set<string>>(new Set());       // CPA leads whose conversion was already shown
   const unseen = useRef(0);
 
   const dismiss = useCallback((id: string) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
   // One announcement per lead, when Leap has decided it — the same rule as the Telegram alerts.
-  const announce = useCallback((l: Lead, test = false) => {
-    const accepted = l.status === "accepted";
-    const title = accepted ? `✅ ליד חדש – ${money(l.payout)} ${fireMarks(l.payout)}`.trim() : "❌ ליד נדחה";
+  const announce = useCallback((l: Lead, test = false, kind: "lead" | "paid" = "lead") => {
+    // Paid, $0 accepted and CPA look different (owner, 2026-12-16), so a $0 lead never reads like money.
+    const accepted = l.status === "accepted" && l.payout > 0;
+    const title = kind === "paid" ? `💰 ליד CPA הומר לתשלום – ${money(l.payout)} ${fireMarks(l.payout)}`.trim()
+      : accepted ? `✅ ליד חדש – ${money(l.payout)} ${fireMarks(l.payout)}`.trim()
+      : l.status === "accepted" ? "🟡 ליד חדש על $0.00 (עוד בלי תשלום)"
+      : l.status === "cpa" ? "🟠 ליד CPA – ממתין לתשלום"
+      : "❌ ליד נדחה";
+    const tone: Toast["tone"] = kind === "paid" || accepted ? "good" : l.status === "rejected" ? "bad" : "warn";
     const body = [l.site, l.state, l.loan && `סכום מבוקש ${l.loan}`, `${leapTime(l.ts)} שעון Leap`].filter(Boolean).join(" · ") + (test ? " (בדיקה)" : "");
     const id = `${l.id}-${Date.now()}`;
-    setToasts((t) => [{ id, title, body, tone: accepted ? "good" : "bad" } as Toast, ...t].slice(0, 5));
+    setToasts((t) => [{ id, title, body, tone } as Toast, ...t].slice(0, 5));
     setTimeout(() => dismiss(id), TOAST_MS);
-    if (soundRef.current) chime(accepted);
+    if (soundRef.current) chime(kind === "paid" || accepted);
     if (document.hidden) {
       if (pushRef.current !== "on") systemNotify(title, body, l.id);
       unseen.current++;
@@ -170,13 +179,19 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     try {
       const [l, s, w] = await Promise.all([fetchLeads(), fetchStats(), fetchWithdrawals()]);
       if (knownFinal.current === null) {
-        knownFinal.current = new Set(l.filter(isFinal).map((x) => x.id));
+        knownFinal.current = new Set(l.filter(isAnnounced).map((x) => x.id));
+        knownPaid.current = new Set(l.filter(isPaidCpa).map((x) => x.id));
       } else {
         // Catch up on anything the stream missed (e.g. laptop asleep), but never replay old leads.
         for (const x of l) {
-          if (!isFinal(x) || knownFinal.current.has(x.id)) continue;
-          knownFinal.current.add(x.id);
-          if (Date.now() - x.ts < CATCH_UP_MS) announce(x);
+          if (isAnnounced(x) && !knownFinal.current.has(x.id)) {
+            knownFinal.current.add(x.id);
+            if (Date.now() - (x.announcedAt as number) < CATCH_UP_MS) announce(x);
+          }
+          if (isPaidCpa(x) && !knownPaid.current.has(x.id)) {
+            knownPaid.current.add(x.id);
+            if (Date.now() - (x.paidAt as number) < CATCH_UP_MS) announce(x, false, "paid");
+          }
         }
       }
       setLeads(l); setStats(s); setWithdrawals(w); setLoadedAt(Date.now()); setError(null);
@@ -226,7 +241,8 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
       return next.sort((a, b) => b.ts - a.ts);
     });
     const known = knownFinal.current;
-    if (known && isFinal(l) && !known.has(l.id)) { known.add(l.id); announce(l); }
+    if (known && isAnnounced(l) && !known.has(l.id)) { known.add(l.id); announce(l); }
+    if (known && isPaidCpa(l) && !knownPaid.current.has(l.id)) { knownPaid.current.add(l.id); announce(l, false, "paid"); }
   }, [announce]);
 
   const loaded = leads !== null;

@@ -57,10 +57,13 @@ function synth(): Lead[] {
     const hourPt = pick([...Array(24).keys()], [2, 1, 1, 1, 1, 2, 4, 6, 7, 7, 6, 5, 5, 5, 6, 6, 7, 8, 9, 10, 9, 8, 6, 4]);
     const ts = Date.parse(`${day}T${String(hourPt).padStart(2, "0")}:${String(Math.floor(rnd() * 60)).padStart(2, "0")}:00-07:00`);
     const rejected = rnd() < 0.03;
-    const payout = rejected ? 0 : Math.round(Math.exp(Math.log(0.6) + 1.1 * (rnd() + rnd() + rnd() - 1.5)) * 20) / 20;
+    const cpa = !rejected && rnd() < 0.015, converted = cpa && rnd() < 0.4;
+    const payout = rejected || (cpa && !converted) ? 0 : Math.round(Math.exp(Math.log(0.6) + 1.1 * (rnd() + rnd() + rnd() - 1.5)) * 20) / 20;
     out.push(normalizeLead({
       lead_id: String(1e9 + i), domain: `${pick(SITES, [9, 7, 6, 5, 4, 3, 3, 2, 2, 1])}.snaploans.cash`, page: rnd() < 0.7 ? pick(PAGES) : null,
-      state: pick(STATES, [9, 8, 5, 5, 4, 3, 3, 2, 2, 2, 2, 1]), status: rejected ? "rejected" : "accepted", payout, pay_model: "",
+      state: pick(STATES, [9, 8, 5, 5, 4, 3, 3, 2, 2, 2, 2, 1]), status: rejected ? "rejected" : cpa ? "cpa" : "accepted", payout,
+      cpa_at: cpa ? new Date(ts).toISOString() : null, paid_at: converted ? new Date(ts + (1 + rnd() * 70) * 3600e3).toISOString() : null,
+      announced_at: new Date(ts).toISOString(), pay_model: "",
       source: rnd() < 0.5 ? "leap-sync" : "xhr", client_ts: new Date(ts).toISOString(), received_at: new Date(ts).toISOString(),
       loan_range: rnd() < 0.6 ? pick(["100;500", "500;1000", "1000;2500", "2500;5000"]) : null, loan_amount: null,
     }));

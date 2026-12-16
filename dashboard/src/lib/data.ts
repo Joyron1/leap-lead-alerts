@@ -6,10 +6,13 @@ export type RawLead = {
   lead_id: string; domain: string | null; page: string | null; state: string | null; status: string | null;
   payout: number | string | null; pay_model: string | null; source: string | null;
   client_ts: string | null; received_at: string; loan_range: string | null; loan_amount: number | string | null;
+  announced_at?: string | null; cpa_at?: string | null; paid_at?: string | null;
 };
 export type Lead = {
   id: string; host: string; site: string; page: string; state: string; status: string; payout: number;
   payModel: string; source: "browser" | "sync"; ts: number; day: string; loan: string;
+  // announcedAt: when Telegram/push/the dashboard announced it. cpaAt: first seen as CPA. paidAt: a CPA lead got paid.
+  announcedAt: number | null; cpaAt: number | null; paidAt: number | null;
 };
 export type StatRow = { day: string; leads: number; accepted: number; earnings: number };
 export type Day = { day: string; leads: number; accepted: number; earnings: number };
@@ -25,6 +28,8 @@ function loanLabel(range: string | null, amount: number | string | null) {
   return a > 0 ? `$${a.toLocaleString("en-US")}` : "";
 }
 
+const msOrNull = (s: string | null | undefined) => { const n = s ? Date.parse(s) : NaN; return Number.isFinite(n) ? n : null; };
+
 export function normalizeLead(r: RawLead): Lead {
   const ts = Date.parse(r.client_ts ?? r.received_at);
   const host = (r.domain ?? "").toLowerCase();
@@ -32,6 +37,7 @@ export function normalizeLead(r: RawLead): Lead {
     id: r.lead_id, host, site: shortSite(host), page: r.page ?? "", state: (r.state ?? "").toUpperCase(),
     status: (r.status ?? "").toLowerCase(), payout: Number(r.payout) || 0, payModel: r.pay_model ?? "",
     source: r.source === "leap-sync" ? "sync" : "browser", ts, day: pacificDay(ts), loan: loanLabel(r.loan_range, r.loan_amount),
+    announcedAt: msOrNull(r.announced_at), cpaAt: msOrNull(r.cpa_at), paidAt: msOrNull(r.paid_at),
   };
 }
 
@@ -181,6 +187,24 @@ export function cashBox(days: Day[], withdrawals: Withdrawal[]) {
   const earnedC = days.reduce((s, d) => s + Math.round(d.earnings * 100), 0);
   const outC = withdrawals.reduce((s, w) => s + Math.round(w.amount * 100), 0);
   return { earned: earnedC / 100, withdrawn: outC / 100, balance: (earnedC - outC) / 100 };
+}
+
+// ---------- CPA leads ----------
+// Leap's "cpa" status: stored at $0, paid only if converted later. A lead counts as CPA if it was ever
+// seen with that status (cpaAt), and as converted once it got a payout (paidAt). Time to convert runs
+// from the lead's own time to the moment the payout was first seen (within about a minute of Leap).
+export type CpaStats = { total: number; paid: number; waiting: number; earnings: number; medianMs: number | null; fastestMs: number | null; slowestMs: number | null };
+export function cpaStats(leads: Lead[], from: string, to: string): CpaStats {
+  const rows = leads.filter((l) => l.cpaAt !== null && l.day >= from && l.day <= to);
+  const paid = rows.filter((l) => l.paidAt !== null);
+  const waits = paid.map((l) => Math.max(0, (l.paidAt as number) - l.ts)).sort((a, b) => a - b);
+  const mid = waits.length >> 1;
+  return {
+    total: rows.length, paid: paid.length, waiting: rows.length - paid.length,
+    earnings: Math.round(paid.reduce((s, l) => s + l.payout, 0) * 100) / 100,
+    medianMs: waits.length ? (waits.length % 2 ? waits[mid] : (waits[mid - 1] + waits[mid]) / 2) : null,
+    fastestMs: waits.length ? waits[0] : null, slowestMs: waits.length ? waits[waits.length - 1] : null,
+  };
 }
 
 // ---------- CSV ----------

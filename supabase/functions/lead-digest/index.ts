@@ -109,7 +109,11 @@ Deno.serve(async (req: Request) => {
       .neq("status", "pending");
     q = sample
       ? q.order("received_at", { ascending: false }).limit(sample)
-      : q.eq("telegram_sent", false).is("digested_at", null).order("received_at", { ascending: true }).limit(500);
+      // Not claimed by an instant alert, and old enough that leap-sync has had its chance: a $0 lead
+      // waits a few minutes for Leap to set the payout before leap-sync announces it.
+      : q.eq("telegram_sent", false).is("digested_at", null).is("announced_at", null)
+        .lt("received_at", new Date(Date.now() - 10 * 60e3).toISOString())
+        .order("received_at", { ascending: true }).limit(500);
     const { data, error } = await q;
     if (error) throw new Error(`select undigested: ${error.message}`);
 

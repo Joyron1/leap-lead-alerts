@@ -1,5 +1,5 @@
 // `npm run selftest` — checks the pure data logic (no network, no credentials).
-import { buildDaily, cashBox, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
+import { buildDaily, cashBox, cpaStats, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
 import { fireMarks, money, moneyScale, moneyShort, niceTicks, setDisplayCurrency } from "./src/lib/format";
 import { aggregate, concentration, dayRecords, heatmap, monthForecast, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
 import { applyTrades, attachFlows, portfolio, realReturn, type Position, type Trade } from "./src/lib/portfolio";
@@ -12,6 +12,23 @@ const eq = (name: string, got: unknown, want: unknown) => {
   if (!ok) failed++;
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`}`);
 };
+
+// --- CPA leads ---
+{
+  const base = { lead_id: "", domain: "x.snaploans.cash", page: null, state: "TX", pay_model: null, source: "leap-sync", received_at: "2026-12-10T18:00:00Z", loan_range: null, loan_amount: null };
+  const mk = (id: string, status: string, payout: number, ts: string, cpa: string | null, paid: string | null) =>
+    normalizeLead({ ...base, lead_id: id, status, payout, client_ts: ts, cpa_at: cpa, paid_at: paid });
+  const L = [
+    mk("a", "accepted", 2, "2026-12-10T18:00:00Z", "2026-12-10T18:01:00Z", "2026-12-10T20:00:00Z"),   // paid after 2h
+    mk("b", "cpa", 0, "2026-12-10T19:00:00Z", "2026-12-10T19:01:00Z", null),                           // still waiting
+    mk("c", "accepted", 1.5, "2026-12-11T18:00:00Z", "2026-12-11T18:01:00Z", "2026-12-12T00:00:00Z"),  // paid after 6h
+    mk("d", "accepted", 9, "2026-12-11T18:00:00Z", null, null),                                         // never CPA
+    mk("e", "cpa", 0, "2026-12-20T18:00:00Z", "2026-12-20T18:01:00Z", null),                           // outside the range
+  ];
+  eq("cpaStats: counts, money and time to conversion", cpaStats(L, "2026-12-10", "2026-12-11"),
+    { total: 3, paid: 2, waiting: 1, earnings: 3.5, medianMs: 4 * 3600e3, fastestMs: 2 * 3600e3, slowestMs: 6 * 3600e3 });
+  eq("cpaStats: empty range", cpaStats(L, "2026-12-01", "2026-12-02").total, 0);
+}
 
 // --- time ---
 eq("pacificDay: 06:59 UTC is still the previous Leap day (PDT)", pacificDay(Date.parse("2026-09-26T06:59:00Z")), "2026-09-25");

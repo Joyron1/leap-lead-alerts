@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ColumnChart, type Column } from "../components/ColumnChart";
 import { BarList } from "../components/BarList";
 import { StatTile } from "../components/StatTile";
-import { dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Bucket, type Day, type Lead } from "../lib/data";
+import { cpaStats, dailyPoints, groupBy, hourlyPoints, monthlyPoints, periodTotals, shortSite, type Bucket, type Day, type Lead } from "../lib/data";
 import { fireMarks, int, money, moneyScale, moneyShort, pct } from "../lib/format";
 import { daysInclusive, leapTime, longDay, monthLabel, pacificMidnight, relativeHe, shortDay, todayPT, type Range } from "../lib/time";
 import { monthForecast } from "../lib/analytics";
@@ -18,6 +18,13 @@ const STATE_NAMES: Record<string, string> = {
 };
 
 type TopBy = "value" | "leads";
+
+const waitHe = (ms: number) => {
+  const h = ms / 3600e3;
+  if (h < 1) return `${Math.max(1, Math.round(ms / 60e3))} דק'`;
+  if (h < 48) return `${h < 10 ? h.toFixed(1) : Math.round(h)} שעות`;
+  return `${(h / 24).toFixed(1)} ימים`;
+};
 
 // The top-sites / top-states lists rank by money or by number of leads; each list remembers its choice on this device.
 function useTopBy(key: string): [TopBy, (v: TopBy) => void] {
@@ -78,6 +85,7 @@ export function Overview({ leads, days, cover, range, onSite }: {
   const sites = rank(groupBy(leads, bFrom, range.to, (l) => l.host), sitesBy).map((k) => ({
     key: k.key, label: shortSite(k.key), ...row(k, sitesBy), onClick: () => onSite(k.key),
   }));
+  const cpa = cpaStats(leads, bFrom, range.to);
   const states = rank(groupBy(leads, bFrom, range.to, (l) => l.state), statesBy).map((k) => ({
     key: k.key, label: `${k.key} · ${STATE_NAMES[k.key] ?? ""}`, ...row(k, statesBy),
   }));
@@ -115,6 +123,25 @@ export function Overview({ leads, days, cover, range, onSite }: {
       )}
 
       <section className="card">
+        <h2>לידי CPA</h2>
+        {cpa.total ? (
+          <>
+            <div className="cpa-grid">
+              <div><div className="tile-label">לידי CPA בטווח</div><div className="tile-value num">{int(cpa.total)}</div></div>
+              <div><div className="tile-label">הומרו לתשלום</div><div className="tile-value"><span className="num">{int(cpa.paid)}</span> <span className="muted small num">({pct(cpa.paid / cpa.total)})</span></div></div>
+              <div><div className="tile-label">הכנסה מההמרות</div><div className="tile-value num">{money(cpa.earnings)}</div></div>
+              <div><div className="tile-label">זמן עד המרה (חציון)</div><div className="tile-value">{cpa.medianMs === null ? "—" : waitHe(cpa.medianMs)}</div></div>
+            </div>
+            <p className="muted small">
+              {cpa.waiting ? `${int(cpa.waiting)} עדיין ממתינים לתשלום. ` : ""}
+              {cpa.paid > 1 && cpa.fastestMs !== null && cpa.slowestMs !== null ? `ההמרה הכי מהירה אחרי ${waitHe(cpa.fastestMs)}, הכי איטית אחרי ${waitHe(cpa.slowestMs)}. ` : ""}
+              ליד CPA נרשם ב-Leap על $0 ומשולם רק אם הוא מומר. המעקב אחרי המרות התחיל ב-16.12.2026.
+            </p>
+          </>
+        ) : <p className="muted empty">אין לידי CPA בטווח הזה.</p>}
+      </section>
+
+      <section className="card">
         <ColumnChart data={cols} format={money} formatAxis={moneyShort} tickLabel={tickLabel} caption={caption} scale={moneyScale()}
           extra={hourly ? (
             <span className="clock-switch" role="group" aria-label="איזה שעון">
@@ -130,8 +157,8 @@ export function Overview({ leads, days, cover, range, onSite }: {
           <ul className="feed">
             {recent.map((l) => (
               <li key={l.id}>
-                <span className="who">{l.site}{l.state ? ` · ${l.state}` : ""}<small>{relativeHe(l.ts)} · <span className="num">{leapTime(l.ts)}</span> שעון Leap{l.status === "rejected" ? " · נדחה" : l.status === "pending" ? " · ממתין" : ""}</small></span>
-                <span className={l.status === "accepted" ? "amt num" : "amt rej num"}>{money(l.payout)}{l.payout >= 10 ? ` ${fireMarks(l.payout)}` : ""}</span>
+                <span className="who">{l.site}{l.state ? ` · ${l.state}` : ""}<small>{relativeHe(l.ts)} · <span className="num">{leapTime(l.ts)}</span> שעון Leap{l.status === "rejected" ? " · נדחה" : l.status === "pending" ? " · ממתין" : l.status === "cpa" ? (l.paidAt ? " · CPA שהומר" : " · CPA") : ""}</small></span>
+                <span className={l.payout > 0 ? "amt num" : "amt rej num"}>{money(l.payout)}{l.payout >= 10 ? ` ${fireMarks(l.payout)}` : ""}</span>
               </li>
             ))}
           </ul>

@@ -20,7 +20,7 @@ async function fetchAll<T>(table: string, cols: string, order: string): Promise<
 
 export async function fetchLeads(): Promise<Lead[]> {
   const raw = await fetchAll<RawLead>("leap_leads",
-    "lead_id,domain,page,state,status,payout,pay_model,source,client_ts,received_at,loan_range,loan_amount", "id");
+    "lead_id,domain,page,state,status,payout,pay_model,source,client_ts,received_at,loan_range,loan_amount,announced_at,cpa_at,paid_at", "id");
   return raw.map(normalizeLead).sort((a, b) => b.ts - a.ts);
 }
 

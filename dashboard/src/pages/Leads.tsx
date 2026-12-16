@@ -4,7 +4,7 @@ import { int, money } from "../lib/format";
 import { israelDateTime, leapDateTime, longDay, type Range } from "../lib/time";
 
 const PAGE = 50;
-const STATUS_HE: Record<string, string> = { accepted: "אושר", rejected: "נדחה", pending: "ממתין" };
+const STATUS_HE: Record<string, string> = { accepted: "אושר", rejected: "נדחה", pending: "ממתין", cpa: "CPA" };
 
 export function Leads({ leads, cover, range, site, setSite }: {
   leads: Lead[]; cover: string; range: Range; site: string; setSite: (h: string) => void;
@@ -59,7 +59,7 @@ export function Leads({ leads, cover, range, site, setSite }: {
         </select>
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="סטטוס">
           <option value="">כל הסטטוסים</option>
-          <option value="accepted">אושר</option><option value="rejected">נדחה</option><option value="pending">ממתין</option>
+          <option value="accepted">אושר</option><option value="rejected">נדחה</option><option value="cpa">CPA</option><option value="pending">ממתין</option>
         </select>
         <select value={source} onChange={(e) => setSource(e.target.value)} aria-label="מקור">
           <option value="">כל המקורות</option>

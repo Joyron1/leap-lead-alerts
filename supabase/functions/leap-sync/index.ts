@@ -1,10 +1,11 @@
 // leap-sync — Supabase Edge Function
-// Logs in to the Leap Theory publisher account, reads the "Leads" report for today (and
-// yesterday, Pacific time), and fills in any lead the browser-side hook missed:
-// inserts it into leap_leads (source = 'leap-sync') and sends the Telegram alert.
-// Leap's report is the source of truth, so payout/status of known leads are updated too.
+// Reads Leap's leads for the last few days (Pacific) from the webmaster API (api.leaptheory.com) and
+// fills in any lead the browser-side hook missed: inserts it into leap_leads (source = 'leap-sync') and
+// sends the Telegram alert. Leap is the source of truth, so payout/status of known leads are updated too.
+// The daily Statistics mirror ({"stats":true}) still reads the leaptheory.com report page, which has been
+// behind a Cloudflare challenge since 2026-12-11 (no API endpoint exists for it).
 //
-// Secrets: LEAP_USER, LEAP_PASS (Leap login), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
+// Secrets: LEAP_LOGIN_KEY (API), LEAP_USER, LEAP_PASS (report page), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
 // Auth: x-cron-key header (value stored in app_secrets.cron_key).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -111,6 +112,7 @@ async function get(path: string, jar: Jar) {
   absorb(jar, res);
   return res;
 }
+const isChallenge = (html: string) => /<title>Just a moment|challenge-platform|cf-chl-/i.test(html);
 const isLoginPage = (html: string) => /name="usr"/.test(html) && /name="pwd"/.test(html);
 
 async function login(jar: Jar): Promise<void> {
@@ -145,6 +147,7 @@ async function fetchAny(report: string, dateParam: string, jar: Jar): Promise<st
   const path = `${REPORT_PATH}?report=${report}&date=${dateParam}`;
   let res = await get(path, jar);
   let html = await res.text();
+  if (isChallenge(html)) throw new Error("leaptheory.com answered with a Cloudflare challenge page; the report cannot be read");
   if (isLoginPage(html) || res.status === 404 || (res.status >= 300 && res.status < 400)) {
     await login(jar);
     res = await get(path, jar);
@@ -196,21 +199,20 @@ async function syncStats(ranges: string[], jar: Jar) {
   return { ranges: ranges.length, rows, upserted };
 }
 
-// ---------- report parsing ----------
-type Lead = { id: string; status: string; type: string; hh: number; mm: number; domain: string; state: string; earnings: number };
+// ---------- report page parsing (debug only since 2026-12-16; leads now come from the API) ----------
+type ReportRow = { id: string; status: string; type: string; hh: number; mm: number; domain: string; state: string; earnings: number };
 
-function parseLeads(html: string): Lead[] {
-  const out: Lead[] = [];
+function parseLeads(html: string): ReportRow[] {
+  const out: ReportRow[] = [];
   const rows = html.match(/<tr[\s\S]*?<\/tr>/gi) ?? [];
   for (const row of rows) {
     const cells = (row.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi) ?? []).map(stripTags);
     if (cells.length < 8) continue;
     const idIdx = cells.findIndex((c) => /^\d{8,20}$/.test(c));
     if (idIdx < 0) continue;
-    // Date column: today -> "14:32"; past days -> "Sep 03, 22:31"; be liberal about other date prefixes too
     const timeCell = cells.find((c, i) => i > idIdx && /^(?:[A-Za-z]{3,9}\.? \d{1,2},? |\d{4}-\d{2}-\d{2} |\d{2}-\d{2} |\d{2}\/\d{2}(?:\/\d{2,4})? )?\d{1,2}:\d{2}(?::\d{2})?$/.test(c));
     if (!timeCell) continue;
-    const statusCell = cells.find((c) => /^(accepted|rejected|error|pending)$/i.test(c)) ?? "";
+    const statusCell = cells.find((c) => /^(accepted|rejected|error|pending|cpa)$/i.test(c)) ?? "";
     const typeCell = cells.find((c) => /^(form|api|site)$/i.test(c)) ?? "";
     const domIdx = cells.findIndex((c, i) => i > idIdx && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(c));
     if (domIdx < 0) continue;
@@ -222,89 +224,222 @@ function parseLeads(html: string): Lead[] {
   return out;
 }
 
-// ---------- alert text (same look as the instant alert, tagged as synced) ----------
-const isFinal = (st: string) => st === "accepted" || st === "rejected";
+// ---------- Leap webmaster API v2 (api.leaptheory.com) ----------
+// Since 2026-12-11 leaptheory.com answers server-side requests with a Cloudflare challenge, so the
+// report page can no longer be scraped. The API host is not behind it. Secret: LEAP_LOGIN_KEY (created
+// by the owner under API -> Login keys). The token lives 24h and is cached in app_secrets.leap_api_token;
+// Leap asks not to request a new token before every call.
+const API = "https://api.leaptheory.com/v2";
+const LEAP_LOGIN_KEY = Deno.env.get("LEAP_LOGIN_KEY") ?? "";
+const NETWORK = "snaploans.cash";
+// Never keep a field that could carry PII (Leap can add an email column per account). toLead() below
+// copies only named, non-personal fields anyway; this guards the apiProbe output.
+const PII_KEY = /mail|phone|name|ssn|dob|birth|address|zip|ip/i;
+function scrubRow(r: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(r)) {
+    if (PII_KEY.test(k) || /@/.test(String(v ?? ""))) continue;
+    out[k] = v;
+  }
+  return out;
+}
+async function apiToken(fresh = false): Promise<string> {
+  if (!fresh) {
+    try {
+      const t = JSON.parse((await getState("leap_api_token")) || "{}");
+      if (t.token && Number(t.exp) > Date.now() + 10 * 60e3) return String(t.token);
+    } catch { /* fetch a new one */ }
+  }
+  if (!LEAP_LOGIN_KEY) throw new Error("LEAP_LOGIN_KEY is not set");
+  const res = await fetch(`${API}/auth/get-token`, {
+    method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ loginKey: LEAP_LOGIN_KEY }),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j?.token) throw new Error(`Leap API get-token HTTP ${res.status} ${JSON.stringify(j).slice(0, 200)}`);
+  const exp = Date.now() + (Number(j.expiresIn) > 0 ? Number(j.expiresIn) : 86400) * 1000;
+  await setState("leap_api_token", JSON.stringify({ token: j.token, exp }));
+  return String(j.token);
+}
+type ApiPage = { data?: Record<string, unknown>[]; pagination?: { has_more?: boolean; total?: number }; meta?: Record<string, unknown> };
+async function apiLeads(from: string, till: string, page = 1, perPage = 500): Promise<ApiPage> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await apiToken(attempt > 0);
+    const res = await fetch(`${API}/webmaster/report/leads`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ from, till, page, per_page: perPage }),
+    });
+    if (res.status === 401 && attempt === 0) continue;   // token revoked or expired early: get a new one once
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`Leap API report/leads HTTP ${res.status} ${JSON.stringify(j).slice(0, 200)}`);
+    return j as ApiPage;
+  }
+  throw new Error("Leap API report/leads: unauthorized after a fresh token");
+}
+
+// One lead as stored: no personal data, only what the API calls lead_id, created_at, status, state,
+// earnings and subid1. subid1 carries the site's slug since 2026-11-20 ("el-paso"; "main" = the
+// network's own site), which is how a lead the browser missed still gets its site.
+type Lead = { id: string; status: string; clock: string; ts: string; domain: string; state: string; earnings: number };
+function siteFromSubid(s: unknown): string {
+  const v = String(s ?? "").trim().toLowerCase();
+  if (!v) return "";
+  if (v === "main") return NETWORK;
+  return /^[a-z0-9-]{1,60}$/.test(v) ? `${v}.${NETWORK}` : "";
+}
+function toLead(r: Record<string, unknown>): Lead | null {
+  const id = String(r.lead_id ?? "");
+  const m = String(r.created_at ?? "").match(/^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$/);   // Pacific, per meta.timezone
+  if (!/^\d{6,20}$/.test(id) || !m) return null;
+  const ts = new Date(zonedToUtc(m[1], Number(m[2]), Number(m[3])).getTime() + Number(m[4] ?? 0) * 1000).toISOString();
+  const state = String(r.state ?? "").toUpperCase();
+  return {
+    id, status: String(r.status ?? "").toLowerCase().slice(0, 20), clock: `${m[2]}:${m[3]}`, ts,
+    domain: siteFromSubid(r.subid1), state: /^[A-Z]{2}$/.test(state) ? state : "",
+    earnings: Math.round((Number(r.earnings) || 0) * 100) / 100,
+  };
+}
+async function fetchRange(from: string, till: string): Promise<Lead[]> {
+  const out: Lead[] = [];
+  for (let page = 1; page <= 40; page++) {
+    const r = await apiLeads(from, till, page, 500);
+    for (const row of r.data ?? []) { const l = toLead(row); if (l) out.push(l); }
+    if (!r.pagination?.has_more) return out;
+  }
+  throw new Error(`Leap API: more than 40 pages for ${from}..${till}`);
+}
+
+// ---------- alert text ----------
+// accepted with money, accepted at $0 and cpa each look different (owner, 2026-12-16), so a $0 lead
+// never reads like a paid one.
+const FINAL = new Set(["accepted", "rejected", "cpa"]);
+const isFinal = (st: string) => FINAL.has(st);
 // 🔥 scale (owner's spec, 2026-09-18): one mark per full $10, nothing under $10, capped at 10 marks
 // ($100+). Keep identical to lead-alert.
 function fireMarks(payout: number) {
   const n = Math.min(10, Math.floor(payout / 10));
   return n ? " " + "🔥".repeat(n) : "";
 }
-const timeTag = (l: Lead) => `${String(l.hh).padStart(2, "0")}:${String(l.mm).padStart(2, "0")} שעון קליפורניה`;
+const timeTag = (l: Lead) => `${l.clock} שעון קליפורניה`;
+const siteLine = (l: Lead) => `🌐 ${l.domain ? esc(l.domain) : "(אתר לא ידוע)"}`;
+function duration(ms: number) {
+  const h = ms / 3600e3;
+  if (h < 1) return `${Math.max(1, Math.round(ms / 60e3))} דקות`;
+  if (h < 48) return `${h.toFixed(h < 10 ? 1 : 0)} שעות`;
+  return `${(h / 24).toFixed(1)} ימים`;
+}
 
 function alertText(l: Lead, headline = "ליד חדש") {
-  const accepted = l.status === "accepted";
-  const icon = accepted ? "✅" : l.status === "rejected" ? "❌" : "⚠️";
-  const label = accepted ? "ACCEPTED" : l.status === "rejected" ? "REJECTED" : l.status.toUpperCase();
-  const fire = fireMarks(l.earnings);
-  // Accepted leads carry the money in the headline, readable from the notification preview.
-  const title = accepted ? `${headline} – ${label} – $${l.earnings.toFixed(2)}` : `${headline} – ${label}`;
+  const s = l.status, paid = l.earnings > 0;
+  let icon = "⚠️", title = `${headline} – ${s.toUpperCase()}`, note = "";
+  if (s === "accepted" && paid) { icon = "✅"; title = `${headline} – ACCEPTED – $${l.earnings.toFixed(2)}`; }
+  else if (s === "accepted") { icon = "🟡"; title = `${headline} – ACCEPTED – $0.00`; note = "Leap עוד לא רשמו תשלום על הליד הזה. אם יתווסף סכום, תגיע הודעת עדכון."; }
+  else if (s === "cpa") { icon = "🟠"; title = `${headline} – CPA – ממתין לתשלום`; note = "ליד CPA נרשם על $0 ומשולם רק אם הוא מומר. אם יתקבל עליו תשלום, תגיע הודעה."; }
+  else if (s === "rejected") { icon = "❌"; title = `${headline} – REJECTED`; }
   return [
-    `${icon} <b>${title}</b>${fire}`,
-    `🌐 ${esc(l.domain)}`,
+    `${icon} <b>${title}</b>${fireMarks(l.earnings)}`,
+    siteLine(l),
     `📍 ${esc(l.state || "?")}`,
     `💵 $${l.earnings.toFixed(2)}`,
     `🆔 ${esc(l.id)}`,
-    `🔁 <i>נקלט מהדוח של Leap (${timeTag(l)})</i>`,
+    ...(note ? [`ℹ️ ${note}`] : []),
+    `🔁 <i>נקלט מ-Leap (${timeTag(l)})</i>`,
+  ].join("\n");
+}
+function paidText(l: Lead) {
+  return [
+    `💰 <b>ליד CPA הומר לתשלום – $${l.earnings.toFixed(2)}</b>${fireMarks(l.earnings)}`,
+    siteLine(l),
+    `📍 ${esc(l.state || "?")}`,
+    `⏱️ הומר ${duration(Date.now() - Date.parse(l.ts))} אחרי שהליד נכנס`,
+    `🆔 ${esc(l.id)}`,
   ].join("\n");
 }
 
-// ---------- sync one day ----------
-async function syncDay(day: string, jar: Jar, alert: boolean) {
-  const html = await retry("leap report", () => fetchReport(day, jar));
-  const leads = parseLeads(html);
-  const ids = leads.map((l) => l.id);
-  type Known = { lead_id: string; status: string; payout: number; source: string };
-  let existing: Known[] = [];
-  if (ids.length) {
-    existing = await retry("select known leads", async () => {
-      const { data, error } = await supabase.from("leap_leads").select("lead_id, status, payout, source").in("lead_id", ids);
+// ---------- sync a date range ----------
+// Every run re-reads the last few Leap days, because Leap changes payout and status after the day the
+// lead came in (CPA conversions, late PPR credit). Nothing is announced twice: a lead is announced only
+// by whoever claims announced_at first (lead-alert or this function).
+const SYNC_DAYS_BACK = 3;
+const ANNOUNCE_MAX_AGE_MS = 6 * 3600e3;     // never announce older leads as new (e.g. after an outage)
+const ZERO_GRACE_MS = 3 * 60e3;             // Leap often sets the payout a minute after the status
+type Known = {
+  lead_id: string; status: string; payout: number; domain: string | null; telegram_sent: boolean | null;
+  announced_at: string | null; digested_at: string | null; cpa_at: string | null;
+};
+async function claim(id: string): Promise<boolean> {
+  const { data, error } = await supabase.from("leap_leads").update({ announced_at: new Date().toISOString() })
+    .eq("lead_id", id).is("announced_at", null).eq("telegram_sent", false).select("lead_id");
+  return !error && (data?.length ?? 0) > 0;
+}
+async function syncRange(from: string, till: string, alert: boolean) {
+  const leads = await retry("leap api", () => fetchRange(from, till));
+  const known = new Map<string, Known>();
+  for (let i = 0; i < leads.length; i += 200) {
+    const ids = leads.slice(i, i + 200).map((l) => l.id);
+    const rows = await retry("select known leads", async () => {
+      const { data, error } = await supabase.from("leap_leads")
+        .select("lead_id, status, payout, domain, telegram_sent, announced_at, digested_at, cpa_at").in("lead_id", ids);
       if (error) throw new Error(error.message);
       return (data ?? []) as Known[];
     });
+    for (const r of rows) known.set(r.lead_id, r);
   }
-  const known = new Map<string, Known>(existing.map((r) => [r.lead_id, r]));
   const min = await minPayout(); // below this a lead is stored silently and left to lead-digest
   let inserted = 0, updated = 0, alerted = 0, pending = 0;
+  const statuses: Record<string, number> = {};
   const notify = async (id: string, text: string) => {
     let err: string | null = null;
     try { await tg(text); alerted++; } catch (e) { err = String(e).slice(0, 300); }
     await supabase.from("leap_leads").update({ telegram_sent: !err, telegram_error: err }).eq("lead_id", id);
   };
   for (const l of leads) {
+    statuses[l.status] = (statuses[l.status] ?? 0) + 1;
     const k = known.get(l.id);
     const final = isFinal(l.status);
     if (!final) pending++;
     if (!k) {
-      // brand-new lead (the browser hook missed it): insert, and alert – stage 1 if not final yet
-      const ts = zonedToUtc(day, l.hh, l.mm).toISOString();
-      // A silent run ({"alert":false} = historical backfill) must never surface later: stamp the row
-      // as already digested, or the next lead-digest run would announce months of old leads at once.
+      // The browser missed it. A silent run ({"alert":false} = backfill) stamps it as digested so it never
+      // surfaces later in lead-digest.
       const { error } = await supabase.from("leap_leads").insert({
         lead_id: l.id, domain: l.domain, page: "", state: l.state, status: final ? l.status : "pending", payout: l.earnings,
-        pay_model: "", is_declined: false, source: "leap-sync", client_ts: ts, telegram_sent: false,
+        pay_model: "", is_declined: false, source: "leap-sync", client_ts: l.ts, telegram_sent: false,
         digested_at: alert ? null : new Date().toISOString(),
       });
       if (error) { if (!/duplicate/i.test(error.message)) throw new Error(`insert ${l.id}: ${error.message}`); continue; }
       inserted++;
-      // Pending leads wait for Leap to decide them; cheap ones wait for the digest.
-      if (alert && final && l.earnings >= min) await notify(l.id, alertText(l));
-    } else if (!isFinal(k.status) && final) {
-      // a lead stored as pending is now Accepted/Rejected -> this is the (only) alert for it
-      await supabase.from("leap_leads").update({ payout: l.earnings, status: l.status }).eq("lead_id", l.id);
-      updated++;
-      if (alert && l.earnings >= min) await notify(l.id, alertText(l));
-    } else if (final && (Number(k.payout) !== l.earnings || k.status !== l.status)) {
-      // Leap is the source of truth (e.g. PPR payout credited later). Worth interrupting for
-      // only when the new payout crosses the threshold that the first report did not. With the
-      // threshold at 0 (alert on everything) "crossing" means going from $0 to anything.
-      await supabase.from("leap_leads").update({ payout: l.earnings, status: l.status }).eq("lead_id", l.id);
-      updated++;
+    } else {
+      // Leap is the source of truth for status and payout; subid1 fills in a missing site.
+      const patch: Record<string, unknown> = {};
+      if (final && (Math.abs(Number(k.payout) - l.earnings) > 0.004 || k.status !== l.status)) Object.assign(patch, { payout: l.earnings, status: l.status });
+      if (!k.domain && l.domain) patch.domain = l.domain;
+      if (Object.keys(patch).length) {
+        const { error } = await supabase.from("leap_leads").update(patch).eq("lead_id", l.id);
+        if (error) throw new Error(`update ${l.id}: ${error.message}`);
+        updated++;
+      }
+    }
+    if (!alert || !final) continue;
+
+    const announced = !!(k?.announced_at || k?.telegram_sent);
+    if (!announced) {
+      if (k?.digested_at) continue;
+      const age = Date.now() - Date.parse(l.ts);
+      if (age > ANNOUNCE_MAX_AGE_MS) continue;
+      if (l.status === "accepted" && l.earnings === 0 && age < ZERO_GRACE_MS) continue;   // wait for the payout
+      if (l.earnings < min) continue;                                                     // left to lead-digest
+      if (await claim(l.id)) await notify(l.id, alertText(l));
+    } else if (k) {
+      // Already announced. Worth a second message only when money appears where there was none
+      // (threshold 0 = going from $0 to anything): a CPA conversion, or a $0 accepted lead that got paid.
       const bar = Math.max(min, 0.01);
-      if (alert && Number(k.payout) < bar && l.earnings >= bar) await notify(l.id, alertText(l, "עדכון לליד"));
+      if (Number(k.payout) < bar && l.earnings >= bar) {
+        await notify(l.id, k.status === "cpa" || k.cpa_at ? paidText(l) : alertText(l, "עדכון לליד"));
+      }
     }
   }
-  return { day, inLeap: leads.length, pending, inserted, updated, alerted };
+  return { from, till, inLeap: leads.length, statuses, pending, inserted, updated, alerted };
 }
 
 // ---------- error notifications ----------
@@ -318,8 +453,8 @@ async function noteError(msg: string) {
   st.fail_count = (st.fail_count ?? 0) + 1;
   st.last_error = msg.slice(0, 500); st.last_error_at = now;
   if (st.fail_count >= FAIL_STREAK && (!st.notified_at || now - st.notified_at > 6 * 3600e3)) {
-    const isAuth = /rejected the email\/password|login/i.test(msg);
-    await tg(`⚠️ <b>הסנכרון מול Leap נכשל ${st.fail_count} פעמים ברצף</b>\n${esc(msg.slice(0, 300))}\n\n${isAuth ? "נראה כמו בעיית התחברות – בדקי את LEAP_USER / LEAP_PASS ב-Supabase." : "כנראה תקלה זמנית ברשת/בשרת; אודיע כשזה חוזר לעבוד."}\nההתראות מהאתרים ממשיכות לעבוד כרגיל.`).catch(() => {});
+    const isAuth = /get-token|HTTP 40[13]|LEAP_LOGIN_KEY/i.test(msg);
+    await tg(`⚠️ <b>הסנכרון מול Leap נכשל ${st.fail_count} פעמים ברצף</b>\n${esc(msg.slice(0, 300))}\n\n${isAuth ? "נראה כמו בעיית התחברות ל-API של Leap. כדאי לבדוק שה-Login Key עדיין פעיל ב-Leap ושמור ב-Supabase כ-LEAP_LOGIN_KEY." : "כנראה תקלה זמנית ברשת/בשרת; אודיע כשזה חוזר לעבוד."}\nההתראות מהאתרים ממשיכות לעבוד כרגיל.`).catch(() => {});
     st.notified_at = now; st.announced = true;
   }
   await setState("leap_sync_state", JSON.stringify(st));
@@ -411,6 +546,7 @@ async function siteQuietCheck(networkQuiet: boolean) {
 }
 
 // ---------- handler ----------
+
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
   const key = await getState("cron_key");
@@ -423,6 +559,23 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { date: today, hour } = localDate(new Date());
+    if (body.apiProbe === true) {                  // read-only look at the API: writes nothing
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from)) ? String(body.from) : today;
+      const till = /^\d{4}-\d{2}-\d{2}$/.test(String(body.till)) ? String(body.till) : today;
+      const r = await apiLeads(from, till, 1, 500);
+      const rows = (r.data ?? []).map(scrubRow);
+      const count = (k: string) => {
+        const m: Record<string, number> = {};
+        for (const x of rows) { const v = String(x[k] ?? ""); m[v] = (m[v] ?? 0) + 1; }
+        return Object.entries(m).sort((a, b) => b[1] - a[1]);
+      };
+      return json({
+        ok: true, from, till, pagination: r.pagination, meta: r.meta,
+        keys: Object.keys((r.data ?? [])[0] ?? {}), sample: rows.slice(0, 5),
+        subid1: count("subid1"), subaccount: count("subaccount"), status: count("status"),
+        rows: body.full === true ? rows.map((x) => [x.lead_id, x.created_at, x.status, x.earnings, x.subid1, x.state]) : undefined,
+      });
+    }
     if (body.stats === true) {
       const ranges: string[] = Array.isArray(body.ranges) && body.ranges.length
         ? body.ranges.filter((r: unknown) => /^\d{4}-\d{2}-\d{2}\+-\+\d{4}-\d{2}-\d{2}$/.test(String(r)))
@@ -432,9 +585,13 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, stats: result });
     }
     const alert = body.alert !== false;               // {"alert":false} = backfill silently
-    const days: string[] = Array.isArray(body.days) && body.days.length
-      ? body.days.filter((d: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(d)))
-      : (hour < 2 ? [shiftDate(today, -1), today] : [today]); // near midnight also re-check yesterday
+    const isDay = (d: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(d));
+    // {"from":"YYYY-MM-DD","till":"YYYY-MM-DD"} or the older {"days":[...]}; default: the last few Leap days.
+    const listed: string[] = Array.isArray(body.days) ? body.days.filter(isDay).map(String).sort() : [];
+    const from = isDay(body.from) ? String(body.from) : listed[0] ?? shiftDate(today, -SYNC_DAYS_BACK);
+    const till = isDay(body.till) ? String(body.till) : listed[listed.length - 1] ?? today;
+    const days = listed.length ? listed : [today];     // the report-page debug below still works per day
+    void hour;
     if (body.debug === true) {
       const diag = [];
       // {"report":"statistics","range":"2025-08-01+-+2025-08-31"} looks at another report type / a
@@ -469,9 +626,13 @@ Deno.serve(async (req: Request) => {
       await setState("leap_cookies", JSON.stringify(jar));
       return json({ ok: true, debug: diag });
     }
+    if (from > till) return json({ ok: false, error: "from is after till" }, 400);
     const results = [];
-    for (const d of days) results.push(await syncDay(d, jar, alert));
-    await setState("leap_cookies", JSON.stringify(jar));
+    // The API allows 92 days per call; long backfills go a month at a time.
+    for (let a = from; a <= till; a = shiftDate(a, 31)) {
+      const b = shiftDate(a, 30) < till ? shiftDate(a, 30) : till;
+      results.push(await syncRange(a, b, alert));
+    }
     await noteOk();
     // Twice an hour is plenty for a 6-hour signal, and keeps this off the per-minute path.
     // {"quiet":true} forces the check for testing.

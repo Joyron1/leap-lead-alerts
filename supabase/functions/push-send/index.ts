@@ -4,7 +4,8 @@
 //
 // Callers:
 //   - the leap_leads trigger (push_on_final_lead) via pg_net, header x-cron-key, body {"lead_id": "..."}:
-//     fires once per lead, when Leap has accepted/rejected it (the same moment Telegram announces it)
+//     fires once per lead when it is announced (the same moment as Telegram), and once more, kind "paid",
+//     when an announced CPA lead gets paid
 //   - the dashboard's "test" button, with the signed-in user's JWT, body {"test": true}:
 //     sends a test to that user's own devices
 //   - an operator, x-cron-key + {"test": true}: test to every device
@@ -36,16 +37,23 @@ type LeadRow = { lead_id: string; domain: string | null; state: string | null; s
 const fireMarks = (p: number) => "🔥".repeat(Math.max(0, Math.min(10, Math.floor(p / 10))));
 const money = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function leadMessage(l: LeadRow) {
+// The same three looks as Telegram: paid, $0 accepted, CPA. kind "paid" = a CPA lead that got paid later.
+function leadTitle(l: LeadRow, kind: string) {
   const payout = Number(l.payout) || 0;
-  const accepted = l.status === "accepted";
+  if (kind === "paid") return `💰 ליד CPA הומר לתשלום – ${money(payout)} ${fireMarks(payout)}`.trim();
+  if (l.status === "accepted" && payout > 0) return `✅ ליד חדש – ${money(payout)} ${fireMarks(payout)}`.trim();
+  if (l.status === "accepted") return "🟡 ליד חדש על $0.00 (עוד בלי תשלום)";
+  if (l.status === "cpa") return "🟠 ליד CPA – ממתין לתשלום";
+  return "❌ ליד נדחה";
+}
+function leadMessage(l: LeadRow, kind = "lead") {
   const site = (l.domain ?? "").toLowerCase().replace(`.${NETWORK}`, "") || "?";
   const m = l.loan_range?.match(/^(\d+(?:\.\d+)?);(\d+(?:\.\d+)?)$/);
   const loan = m ? `סכום מבוקש $${Number(m[1]).toLocaleString("en-US")}–$${Number(m[2]).toLocaleString("en-US")}` : "";
   return {
-    title: accepted ? `✅ ליד חדש – ${money(payout)} ${fireMarks(payout)}`.trim() : "❌ ליד נדחה",
+    title: leadTitle(l, kind),
     body: [site, (l.state ?? "").toUpperCase(), loan].filter(Boolean).join(" · "),
-    tag: l.lead_id,
+    tag: kind === "paid" ? `${l.lead_id}-paid` : l.lead_id,
     url: "/",
   };
 }
@@ -90,7 +98,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
   if (!VAPID_JWK) return json({ error: "VAPID_PRIVATE_JWK not set" }, 500);
 
-  const body = await req.json().catch(() => ({})) as { lead_id?: string; test?: boolean; stock?: { title?: string; body?: string; tag?: string } };
+  const body = await req.json().catch(() => ({})) as { lead_id?: string; kind?: string; test?: boolean; stock?: { title?: string; body?: string; tag?: string } };
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const isSystem = !!keyRow?.value && req.headers.get("x-cron-key") === keyRow.value;
 
@@ -117,8 +125,9 @@ Deno.serve(async (req: Request) => {
     }
     if (isSystem && body.lead_id) {
       const { data: lead } = await supabase.from("leap_leads").select("lead_id, domain, state, status, payout, loan_range").eq("lead_id", body.lead_id).maybeSingle();
-      if (!lead || (lead.status !== "accepted" && lead.status !== "rejected")) return json({ ok: true, skipped: "not final" });
-      return json({ ok: true, mode: "lead", ...(await deliver(await targets(), leadMessage(lead as LeadRow))) });
+      if (!lead || !["accepted", "rejected", "cpa"].includes(String(lead.status))) return json({ ok: true, skipped: "not final" });
+      const kind = body.kind === "paid" ? "paid" : "lead";
+      return json({ ok: true, mode: kind, ...(await deliver(await targets(), leadMessage(lead as LeadRow, kind))) });
     }
     return json({ error: "nothing to do: send {test:true} or {lead_id} with x-cron-key" }, 400);
   } catch (e) {

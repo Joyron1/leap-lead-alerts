@@ -1,4 +1,4 @@
-export type Toast = { id: string; title: string; body: string; tone: "good" | "bad" | "info" };
+export type Toast = { id: string; title: string; body: string; tone: "good" | "bad" | "warn" | "info" };
 
 // Live-lead toasts, newest on top. Each carries an icon + words, never colour alone.
 export function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: string) => void }) {

@@ -116,7 +116,7 @@ Deno.serve(async (req) => {
   if (!inserted || inserted.length === 0) {
     const { data: k } = await supabase.from("leap_leads").select("status, payout").eq("lead_id", leadId).maybeSingle();
     const final = status === "accepted" || status === "rejected";
-    const knownFinal = k && (k.status === "accepted" || k.status === "rejected");
+    const knownFinal = k && (k.status === "accepted" || k.status === "rejected" || k.status === "cpa");
     // what only the browser knows
     const patch: Record<string, unknown> = {};
     if (row.loan_amount) patch.loan_amount = row.loan_amount;
@@ -134,6 +134,15 @@ Deno.serve(async (req) => {
     }
   }
 
+  // A $0 or CPA lead is announced by leap-sync instead, once Leap has settled it (Leap often sets the
+  // payout a minute after the status), with its own look so it never reads like a paid lead.
+  const settled = status === "rejected" || (status === "accepted" && payout > 0);
+  if (!settled) {
+    return new Response(JSON.stringify({ ok: true, held: true }), {
+      headers: { ...cors, "content-type": "application/json" },
+    });
+  }
+
   // Cheap lead: the row is already stored, so say nothing now and let lead-digest batch it.
   if (payout < await minPayout()) {
     return new Response(JSON.stringify({ ok: true, digest: true }), {
@@ -145,7 +154,7 @@ Deno.serve(async (req) => {
   // the lead is still accepted and paid, so it is shown as ACCEPTED.
   const accepted = status === "accepted";
   const icon = accepted ? "✅" : status === "rejected" ? "❌" : "⚠️";
-  const label = accepted ? "ACCEPTED" : status === "rejected" ? "REJECTED" : status.toUpperCase();
+  const label = accepted ? "ACCEPTED" : status === "rejected" ? "REJECTED" : String(status).toUpperCase();
   const fire = fireMarks(payout);
   // Accepted leads carry the money in the headline itself, so the amount is readable from the
   // notification preview without opening the message.
@@ -159,6 +168,13 @@ Deno.serve(async (req) => {
     ...(loan ? [`🏦 סכום מבוקש: ${esc(loan)}`] : []),
     `🆔 ${esc(leadId)}`,
   ].join("\n");
+
+  // Claim the announcement: whoever sets announced_at first (this function or leap-sync) sends it.
+  const { data: claimed } = await supabase.from("leap_leads").update({ announced_at: new Date().toISOString() })
+    .eq("lead_id", leadId).is("announced_at", null).eq("telegram_sent", false).select("lead_id");
+  if (!claimed || claimed.length === 0) {
+    return new Response(JSON.stringify({ ok: true, duplicate: true }), { headers: { ...cors, "content-type": "application/json" } });
+  }
 
   let tgErr: string | null = null;
   try { await sendTelegram(text); } catch (e) { tgErr = String(e).slice(0, 500); }
