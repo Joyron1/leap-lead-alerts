@@ -1,5 +1,5 @@
 // Pure analytics over per-lead rows (no network) — covered by `npm run selftest`.
-import type { Day, Lead } from "./data";
+import { isAccepted, type Day, type Lead } from "./data";
 import { addDays } from "./time";
 
 export type Metric = "earnings" | "leads" | "epl" | "accept";
@@ -23,7 +23,7 @@ export function aggregate(leads: Lead[], pick: (l: Lead) => string): Agg[] {
     const k = pick(l);
     const a = m.get(k) ?? { key: k, leads: 0, accepted: 0, rejected: 0, earnings: 0 };
     a.leads++;
-    if (l.status === "accepted") a.accepted++;
+    if (isAccepted(l)) a.accepted++;
     if (l.status === "rejected") a.rejected++;
     a.earnings += l.payout;
     m.set(k, a);
@@ -54,7 +54,7 @@ export function heatmap(leads: Lead[], tz: Tz): Cell[][] {
   for (const l of leads) {
     const [d, h] = weekdayHour(l.ts, tz);
     const c = g[d][h];
-    c.leads++; if (l.status === "accepted") c.accepted++; c.earnings += l.payout;
+    c.leads++; if (isAccepted(l)) c.accepted++; c.earnings += l.payout;
   }
   return g;
 }
@@ -76,7 +76,7 @@ export function weeklyBy(leads: Lead[], keys: string[], pick: (l: Lead) => strin
     const ki = kIdx.get(pick(l)), wi = idx.get(weekStart(l.day));
     if (ki === undefined || wi === undefined) continue;
     const c = cells[ki][wi];
-    c.leads++; if (l.status === "accepted") c.accepted++; if (l.status === "rejected") c.rejected++; c.earnings += l.payout;
+    c.leads++; if (isAccepted(l)) c.accepted++; if (l.status === "rejected") c.rejected++; c.earnings += l.payout;
   }
   return cells.map((row) => row.map((c) => metricValue(finish(c), metric)));
 }

@@ -1,8 +1,8 @@
 import { change, pct } from "../lib/format";
 
 // label · value · delta vs a named period. Up is good for every metric on this dashboard.
-export function StatTile({ label, value, cur, prev, prevLabel, hero = false }: {
-  label: string; value: string; cur: number; prev: number | null; prevLabel: string; hero?: boolean;
+export function StatTile({ label, value, sub, cur, prev, prevLabel, hero = false }: {
+  label: string; value: string; sub?: string; cur: number; prev: number | null; prevLabel: string; hero?: boolean;
 }) {
   const c = prev === null ? null : change(cur, prev);
   let delta = null;
@@ -21,6 +21,7 @@ export function StatTile({ label, value, cur, prev, prevLabel, hero = false }: {
     <div className={hero ? "tile tile-hero" : "tile"}>
       <div className="tile-label">{label}</div>
       <div className="tile-value num">{value}</div>
+      {sub && <div className="tile-sub num">{sub}</div>}
       {delta}
     </div>
   );

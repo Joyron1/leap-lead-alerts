@@ -103,7 +103,12 @@ Deno.serve(async (req) => {
     source: String(body.source ?? "").slice(0, 20),
     loan_amount: Number(body.loanAmount) > 0 ? Number(body.loanAmount) : null,
     loan_range: String(body.loanRange ?? "").replace(/[^0-9;.-]/g, "").slice(0, 20) || null,
-    client_ts: (() => { const d = new Date(String(body.ts ?? "")); return isNaN(d.getTime()) ? null : d.toISOString(); })(),
+    // The visitor's clock can be days off (seen: 17 days, 2026-11). Trust it only within 10 minutes of ours;
+    // otherwise leave it empty so received_at is used.
+    client_ts: (() => {
+      const d = new Date(String(body.ts ?? ""));
+      return isNaN(d.getTime()) || Math.abs(d.getTime() - Date.now()) > 10 * 60e3 ? null : d.toISOString();
+    })(),
   };
 
   // Insert first; a duplicate leadId (e.g. backup hook firing too) is silently ignored -> no double alert.

@@ -90,11 +90,15 @@ export function Overview({ leads, days, cover, range, onSite }: {
     key: k.key, label: `${k.key} · ${STATE_NAMES[k.key] ?? ""}`, ...row(k, statesBy),
   }));
 
+  // Leap's Accepted column counts CPA leads too; say how many of the accepted ones are CPA.
+  const cpaInRange = leads.filter((l) => l.status === "cpa" && l.day >= range.from && l.day <= range.to).length;
+  const acceptedLine = `${int(cur.accepted)} אושרו${cpaInRange ? ` (מתוכם ${int(cpaInRange)} CPA)` : ""}`;
+
   return (
     <div className="stack">
       <section className="tiles">
         <StatTile hero label="הכנסה" value={money(cur.earnings)} cur={cur.earnings} prev={prev?.earnings ?? null} prevLabel={range.prevLabel} />
-        <StatTile label="לידים" value={int(cur.leads)} cur={cur.leads} prev={prev?.leads ?? null} prevLabel={range.prevLabel} />
+        <StatTile label="לידים" value={int(cur.leads)} sub={acceptedLine} cur={cur.leads} prev={prev?.leads ?? null} prevLabel={range.prevLabel} />
         <StatTile label="הכנסה לליד (EPL)" value={money(epl(cur))} cur={epl(cur)} prev={prev ? epl(prev) : null} prevLabel={range.prevLabel} />
         <StatTile label="אחוז אישור" value={pct(accRate(cur))} cur={accRate(cur)} prev={prev ? accRate(prev) : null} prevLabel={range.prevLabel} />
       </section>

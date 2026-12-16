@@ -92,6 +92,7 @@ footer { margin-top: 24px; text-align: center; }
 .tile-label { color: var(--ink-2); font-size: 13px; }
 .tile-value { font-size: 26px; font-weight: 600; margin-top: 4px; font-variant-numeric: normal; }
 .tile-hero .tile-value { font-size: 48px; line-height: 1.1; }
+.tile-sub { color: var(--ink-2); font-size: 13px; margin-top: 2px; }
 .delta { font-size: 12px; margin-top: 6px; }
 .delta-up > span:first-child, .delta-up .num { color: var(--good); }
 .delta-down > span:first-child, .delta-down .num { color: var(--bad); }

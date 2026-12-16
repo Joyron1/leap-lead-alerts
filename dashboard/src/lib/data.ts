@@ -41,6 +41,9 @@ export function normalizeLead(r: RawLead): Lead {
   };
 }
 
+// Leap counts a CPA lead as accepted (its Accepted column), so we do too: totals match the panel.
+export function isAccepted(l: { status: string }) { return l.status === "accepted" || l.status === "cpa"; }
+
 // ---------- one daily series from two sources ----------
 // Per-lead rows are live and exact but only exist from the backfill onward (Leap deletes per-lead
 // rows after ~90 days). The daily Statistics mirror covers the whole account history but is refreshed
@@ -61,7 +64,7 @@ export function buildDaily(stats: StatRow[], leads: Lead[], today: string): Day[
     if (l.day < cover) continue;
     const d = byDay.get(l.day) ?? { day: l.day, leads: 0, accepted: 0, earnings: 0 };
     d.leads++;
-    if (l.status === "accepted") d.accepted++;
+    if (isAccepted(l)) d.accepted++;
     d.earnings += l.payout;
     byDay.set(l.day, d);
   }
@@ -81,7 +84,7 @@ export function sumDays(days: Day[], from: string, to: string): Totals {
 
 function sumLeads(leads: Lead[], pred: (l: Lead) => boolean): Totals {
   const t = { leads: 0, accepted: 0, earnings: 0 };
-  for (const l of leads) if (pred(l)) { t.leads++; if (l.status === "accepted") t.accepted++; t.earnings += l.payout; }
+  for (const l of leads) if (pred(l)) { t.leads++; if (isAccepted(l)) t.accepted++; t.earnings += l.payout; }
   t.earnings = Math.round(t.earnings * 100) / 100;
   return t;
 }
@@ -143,7 +146,7 @@ export function groupBy(leads: Lead[], from: string, to: string, pick: (l: Lead)
     if (l.day < from || l.day > to) continue;
     const k = pick(l) || "?";
     const b = m.get(k) ?? { key: k, leads: 0, accepted: 0, earnings: 0 };
-    b.leads++; if (l.status === "accepted") b.accepted++; b.earnings += l.payout;
+    b.leads++; if (isAccepted(l)) b.accepted++; b.earnings += l.payout;
     m.set(k, b);
   }
   return [...m.values()].map((b) => ({ ...b, earnings: Math.round(b.earnings * 100) / 100 }))

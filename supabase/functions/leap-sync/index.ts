@@ -366,7 +366,7 @@ const ANNOUNCE_MAX_AGE_MS = 6 * 3600e3;     // never announce older leads as new
 const ZERO_GRACE_MS = 3 * 60e3;             // Leap often sets the payout a minute after the status
 type Known = {
   lead_id: string; status: string; payout: number; domain: string | null; telegram_sent: boolean | null;
-  announced_at: string | null; digested_at: string | null; cpa_at: string | null;
+  announced_at: string | null; digested_at: string | null; cpa_at: string | null; client_ts: string | null; received_at: string | null;
 };
 async function claim(id: string): Promise<boolean> {
   const { data, error } = await supabase.from("leap_leads").update({ announced_at: new Date().toISOString() })
@@ -380,7 +380,7 @@ async function syncRange(from: string, till: string, alert: boolean) {
     const ids = leads.slice(i, i + 200).map((l) => l.id);
     const rows = await retry("select known leads", async () => {
       const { data, error } = await supabase.from("leap_leads")
-        .select("lead_id, status, payout, domain, telegram_sent, announced_at, digested_at, cpa_at").in("lead_id", ids);
+        .select("lead_id, status, payout, domain, client_ts, received_at, telegram_sent, announced_at, digested_at, cpa_at").in("lead_id", ids);
       if (error) throw new Error(error.message);
       return (data ?? []) as Known[];
     });
@@ -414,6 +414,10 @@ async function syncRange(from: string, till: string, alert: boolean) {
       const patch: Record<string, unknown> = {};
       if (final && (Math.abs(Number(k.payout) - l.earnings) > 0.004 || k.status !== l.status)) Object.assign(patch, { payout: l.earnings, status: l.status });
       if (!k.domain && l.domain) patch.domain = l.domain;
+      // Leap's own time wins when ours is more than 10 minutes off (a visitor's wrong clock moved a lead
+      // 17 days back once, so it was counted on the wrong day).
+      const ours = Date.parse(k.client_ts ?? k.received_at ?? "");
+      if (l.ts && (isNaN(ours) || Math.abs(ours - Date.parse(l.ts)) > 10 * 60e3)) patch.client_ts = l.ts;
       if (Object.keys(patch).length) {
         const { error } = await supabase.from("leap_leads").update(patch).eq("lead_id", l.id);
         if (error) throw new Error(`update ${l.id}: ${error.message}`);
