@@ -3,7 +3,7 @@
 // Triggers: pg_cron (x-cron-key header), manual call (same header), or Telegram bot
 // commands via webhook (/summary, /today, /day YYYY-MM-DD).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { errText, esc, getState, hasCronKey, LEAP_TZ, localDate, minPayout, setState, shiftDate, shortSite, supabase, tg } from "../_shared/common.ts";
 
 const BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const CHAT_ID = Deno.env.get("TELEGRAM_CHAT_ID") ?? "";
@@ -11,34 +11,16 @@ const CHAT_ID = Deno.env.get("TELEGRAM_CHAT_ID") ?? "";
 // so their report day is Pacific time; midnight Pacific = 10:00 Israel, so the morning summary
 // covers exactly one full Leap day.
 // SEND_TZ + SUMMARY_HOUR decide when the morning summary is sent (Israel, 10:00).
-const DAY_TZ = Deno.env.get("SUMMARY_TZ") ?? "America/Los_Angeles";
+const DAY_TZ = Deno.env.get("SUMMARY_TZ") ?? LEAP_TZ;
 const SEND_TZ = "Asia/Jerusalem";
 const SUMMARY_HOUR = Number(Deno.env.get("SUMMARY_HOUR") ?? "10");
 const FN_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/daily-summary`;
 const SYNC_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/leap-sync`;
 const DIGEST_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/lead-digest`;
 
-const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+// accepted includes CPA leads, as in Leap's own Accepted column; cpa says how many of them. other = still pending.
+type Summary = { day: string; total: number; accepted: number; cpa: number; rejected: number; other: number; earnings: number };
 
-type Row = { accepted: number; rejected: number; earnings: number; state?: string; domain?: string };
-type Summary = {
-  day: string; total: number; accepted: number; rejected: number; other: number; earnings: number;
-  by_state: Row[]; by_domain: Row[]; by_hour: { hour: number; count: number }[];
-};
-
-// ---------- time helpers (DST-safe via Intl) ----------
-function localParts(d: Date, tz = DAY_TZ) {
-  const p = new Intl.DateTimeFormat("en-CA", {
-    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false,
-  }).formatToParts(d);
-  const get = (t: string) => p.find((x) => x.type === t)?.value ?? "";
-  return { date: `${get("year")}-${get("month")}-${get("day")}`, hour: Number(get("hour")) % 24 };
-}
-function shiftDate(iso: string, days: number) {
-  const d = new Date(iso + "T12:00:00Z");
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 function prettyDay(iso: string) {
   const d = new Date(iso + "T12:00:00Z");
   const weekday = new Intl.DateTimeFormat("he-IL", { weekday: "long", timeZone: "UTC" }).format(d);
@@ -46,19 +28,15 @@ function prettyDay(iso: string) {
   return `יום ${weekday.replace("יום ", "")} ${dd}/${m}/${y}`;
 }
 
-// ---------- telegram ----------
-async function tg(method: string, payload: Record<string, unknown> | FormData) {
-  const isForm = payload instanceof FormData;
+// ---------- telegram: bot setup (messages go through the shared tg) ----------
+async function bot(method: string, payload: Record<string, unknown>) {
   const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
-    method: "POST",
-    headers: isForm ? undefined : { "content-type": "application/json" },
-    body: isForm ? payload : JSON.stringify(payload),
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: AbortSignal.timeout(15_000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`telegram ${method} ${r.status}: ${JSON.stringify(j).slice(0, 300)}`);
   return j;
 }
-const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // ---------- summary ----------
 async function getSummary(day: string): Promise<Summary> {
@@ -73,7 +51,7 @@ const money = (n: number) => `$${Number(n).toFixed(2)}`;
 // Change vs. the previous day: 🟢 +35% (20 → 27) / 🔴 -12% / ⚪ 0%
 function cmp(cur: number, prev: number, fmt: (n: number) => string = String) {
   if (!prev && !cur) return "";
-  if (!prev) return ` 🟢 חדש (אתמול ${fmt(prev)})`;
+  if (!prev) return ` 🟢 חדש (לפני כן ${fmt(prev)})`;
   const d = cur - prev;
   const p = Math.round((d / prev) * 100);
   const icon = d > 0 ? "🟢" : d < 0 ? "🔴" : "⚪";
@@ -86,7 +64,8 @@ function buildText(s: Summary, prev: Summary, label: string) {
   lines.push("");
   lines.push(`📥 סה"כ לידים: <b>${s.total}</b>${cmp(s.total, prev.total)}`);
   lines.push(`✅ אושרו: <b>${s.accepted}</b>${s.total ? ` (${pct(s.accepted, s.total)}%)` : ""}${cmp(s.accepted, prev.accepted)}`);
-  lines.push(`❌ נדחו: <b>${s.rejected}</b>${s.other ? ` · ⚠️ אחר: ${s.other}` : ""}`);
+  if (s.cpa) lines.push(`🟠 מתוכם CPA: <b>${s.cpa}</b>`);
+  lines.push(`❌ נדחו: <b>${s.rejected}</b>${s.other ? ` · ⏳ ממתינים: ${s.other}` : ""}`);
   lines.push(`💵 רווח: <b>${money(s.earnings)}</b>${cmp(Number(s.earnings), Number(prev.earnings), money)}`);
   if (s.total && s.accepted) lines.push(`📈 ממוצע לליד מאושר: ${money(Number(s.earnings) / s.accepted)}`);
   return lines.join("\n");
@@ -96,7 +75,7 @@ function buildText(s: Summary, prev: Summary, label: string) {
 // ---------- free-form queries (/domain, /state, /top, /week, /month) ----------
 type Bucket = { name: string; n: number; accepted: number; earnings: number };
 type RangeSummary = {
-  from: string; to: string; total: number; accepted: number; rejected: number; earnings: number;
+  from: string; to: string; total: number; accepted: number; cpa: number; rejected: number; earnings: number;
   active_days: number; by_domain: Bucket[]; by_state: Bucket[]; by_loan: Bucket[]; by_day: { day: string; n: number; earnings: number }[];
 };
 
@@ -110,7 +89,7 @@ async function getRange(from: string, to: string, domain?: string, state?: strin
 
 // "7" / "30" = last N full days (yesterday backwards); "month" = this month to date; "today"; "yesterday"
 function parsePeriod(arg: string | undefined) {
-  const { date: today } = localParts(new Date());
+  const { date: today } = localDate(new Date(), DAY_TZ);
   const a = (arg ?? "").toLowerCase();
   if (a === "today" || a === "היום") return { from: today, to: today, label: "היום" };
   if (a === "yesterday" || a === "אתמול") { const y = shiftDate(today, -1); return { from: y, to: y, label: "אתמול" }; }
@@ -118,17 +97,17 @@ function parsePeriod(arg: string | undefined) {
   const n = /^\d{1,3}$/.test(a) ? Math.max(1, Math.min(365, Number(a))) : 7;
   return { from: shiftDate(today, -n), to: shiftDate(today, -1), label: `${n} הימים האחרונים` };
 }
-const short = (d: string) => String(d).replace(/\.snaploans\.cash$/, "");
-const fmtRange = (r: { from: string; to: string }) => r.from === r.to ? r.from : `${r.from} → ${r.to}`;
+const fmtRange = (r: { from: string; to: string }) => r.from === r.to ? r.from : `${r.from} עד ${r.to}`;
 
 function bucketLines(rows: Bucket[]) {
-  return rows.map((b, i) => `${i + 1}. ${esc(short(b.name))}: ${money(b.earnings)} · ${b.n} לידים${b.accepted !== b.n ? ` (${b.accepted} אושרו)` : ""}`).join("\n");
+  return rows.map((b, i) => `${i + 1}. ${esc(shortSite(b.name ?? "?"))}: ${money(b.earnings)} · ${b.n} לידים${b.accepted !== b.n ? ` (${b.accepted} אושרו)` : ""}`).join("\n");
 }
 
 function rangeHeader(title: string, r: RangeSummary, prev?: RangeSummary) {
   const lines = [`📊 <b>${title}</b>`, `🗓 ${esc(fmtRange(r))}`, ""];
   lines.push(`📥 סה"כ לידים: <b>${r.total}</b>${prev ? cmp(r.total, prev.total) : ""}`);
   lines.push(`✅ אושרו: <b>${r.accepted}</b>${r.total ? ` (${pct(r.accepted, r.total)}%)` : ""}`);
+  if (r.cpa) lines.push(`🟠 מתוכם CPA: <b>${r.cpa}</b>`);
   if (r.rejected) lines.push(`❌ נדחו: <b>${r.rejected}</b>`);
   lines.push(`💵 רווח: <b>${money(r.earnings)}</b>${prev ? cmp(Number(r.earnings), Number(prev.earnings), money) : ""}`);
   if (r.accepted) lines.push(`📈 ממוצע לליד מאושר: ${money(Number(r.earnings) / r.accepted)}`);
@@ -137,16 +116,14 @@ function rangeHeader(title: string, r: RangeSummary, prev?: RangeSummary) {
 }
 
 async function send(text: string) {
-  for (const chunk of splitMessage(text)) {
-    await tg("sendMessage", { chat_id: CHAT_ID, text: chunk, parse_mode: "HTML", disable_web_page_preview: true });
-  }
+  for (const chunk of splitMessage(text)) await tg(chunk);
 }
 
 async function cmdDomain(name: string, periodArg?: string) {
   const p = parsePeriod(periodArg);
   const r = await getRange(p.from, p.to, name);
   if (!r.total) return send(`🌐 <b>${esc(name)}</b> – ${esc(p.label)}\n\nלא נמצאו לידים לדומיין הזה בתקופה.`);
-  const lines = rangeHeader(`🌐 ${esc(short(name))} – ${esc(p.label)}`, r);
+  const lines = rangeHeader(`🌐 ${esc(shortSite(name))} – ${esc(p.label)}`, r);
   if (r.by_domain.length > 1) { lines.push("", "<b>דומיינים תואמים:</b>", bucketLines(r.by_domain)); }
   if (r.by_state.length) { lines.push("", "<b>States מובילים:</b>", bucketLines(r.by_state)); }
   return send(lines.join("\n"));
@@ -173,7 +150,7 @@ async function cmdTop(periodArg?: string) {
 }
 
 async function cmdWeek() {
-  const { date: today } = localParts(new Date());
+  const { date: today } = localDate(new Date(), DAY_TZ);
   const cur = await getRange(shiftDate(today, -7), shiftDate(today, -1));
   const prev = await getRange(shiftDate(today, -14), shiftDate(today, -8));
   const lines = rangeHeader("📆 סיכום שבועי (7 ימים אחרונים מול 7 שלפניהם)", cur, prev);
@@ -187,7 +164,7 @@ async function cmdWeek() {
 }
 
 async function cmdMonth() {
-  const { date: today } = localParts(new Date());
+  const { date: today } = localDate(new Date(), DAY_TZ);
   const from = today.slice(0, 8) + "01";
   const dayN = Number(today.slice(8, 10));
   const prevFrom = shiftDate(from, -1).slice(0, 8) + "01";
@@ -202,16 +179,19 @@ async function cmdMonth() {
 
 // The immediate-alert threshold lives in app_secrets so it can be tuned from the phone,
 // without a redeploy. lead-alert and leap-sync read the same key.
+const thresholdMeaning = (v: number) => v > 0
+  ? "ליד ששווה לפחות את הסף מגיע מיד. כל השאר נאסף לסיכום מרוכז כל 3 שעות."
+  : "כל ליד מגיע כהודעה נפרדת.";
 async function cmdThreshold(arg?: string) {
   if (arg && /^\d+(\.\d+)?$/.test(arg)) {
     const v = Number(arg);
-    await supabase.from("app_secrets").upsert({ key: "alert_min_payout", value: String(v) }, { onConflict: "key" });
-    return send(`✅ סף ההתראה המיידית עודכן ל-<b>${money(v)}</b>.\nלידים מתחת לסף ייאספו לסיכום המרוכז.`);
+    await setState("alert_min_payout", String(v));
+    return send(`✅ סף ההתראה המיידית עודכן ל-<b>${money(v)}</b>.\n${thresholdMeaning(v)}`);
   }
-  const { data } = await supabase.from("app_secrets").select("value").eq("key", "alert_min_payout").maybeSingle();
+  const v = await minPayout();
   return send([
-    `⚙️ סף ההתראה המיידית: <b>${money(Number(data?.value ?? 3))}</b>`,
-    "ליד ששווה יותר מזה מגיע מיד; כל השאר נאסף לסיכום מרוכז כל 3 שעות.",
+    `⚙️ סף ההתראה המיידית: <b>${money(v)}</b>`,
+    thresholdMeaning(v),
     "לשינוי: <code>/threshold 5</code>",
   ].join("\n"));
 }
@@ -220,15 +200,14 @@ async function cmdThreshold(arg?: string) {
 async function cmdQuiet(arg?: string) {
   if (arg && /^\d+(\.\d+)?$/.test(arg)) {
     const v = Number(arg);
-    await supabase.from("app_secrets").upsert({ key: "quiet_alert_hours", value: String(v) }, { onConflict: "key" });
+    await setState("quiet_alert_hours", String(v));
     return send(v === 0
       ? "🔕 התראת ׳אין לידים׳ כובתה."
       : `✅ התראה אם לא ייכנסו לידים במשך <b>${v} שעות</b>.`);
   }
-  const { data } = await supabase.from("app_secrets").select("value").eq("key", "quiet_alert_hours").maybeSingle();
-  const cur = Number(data?.value ?? 6);
+  const cur = Number((await getState("quiet_alert_hours")) || 6);
   const { data: lastRow } = await supabase.from("leap_leads").select("client_ts")
-    .not("client_ts", "is", null).order("client_ts", { ascending: false }).limit(1).maybeSingle();
+    .not("client_ts", "is", null).neq("status", "unverified").order("client_ts", { ascending: false }).limit(1).maybeSingle();
   const idle = lastRow?.client_ts ? (Date.now() - new Date(lastRow.client_ts).getTime()) / 3600e3 : null;
   return send([
     cur > 0 ? `🔕 התראה אם אין לידים במשך <b>${cur} שעות</b>` : "🔕 התראת ׳אין לידים׳ כבויה",
@@ -243,7 +222,8 @@ async function cmdDigest(key: string) {
     method: "POST", headers: { "content-type": "application/json", "x-cron-key": key },
     body: "{}", signal: AbortSignal.timeout(60_000),
   });
-  const j = await r.json().catch(() => ({})) as { count?: number };
+  const j = await r.json().catch(() => ({})) as { count?: number; error?: string };
+  if (!r.ok) throw new Error(j.error ?? `lead-digest HTTP ${r.status}`);
   if (!j?.count) await send("📭 אין לידים שממתינים לסיכום מרוכז.");
 }
 
@@ -261,10 +241,9 @@ const HELP = [
   "/threshold – סף ההתראה המיידית (<code>/threshold 5</code> לשינוי)",
   "/quiet – אחרי כמה שעות בלי לידים לקבל אזהרה (<code>/quiet 4</code>)",
   "",
-  "לתקופה אחרת הוסיפי מספר ימים או month: <code>/top 30</code>, <code>/domain jackson month</code>, <code>/state CA today</code>",
+  "לתקופה אחרת אפשר להוסיף מספר ימים או month: <code>/top 30</code>, <code>/domain jackson month</code>, <code>/state CA today</code>",
   "",
   "סיכום אוטומטי נשלח כל בוקר ב-10:00 (שעון ישראל). הימים נספרים לפי שעון Leap (קליפורניה), כמו בדוח שלהם.",
-  "לידים זולים לא מפוצצים את הצ'אט: הם נאספים לסיכום מרוכז כל 3 שעות, ורק ליד מעל הסף מגיע מיד.",
 ].join("\n");
 
 // Telegram caps a message at 4096 chars; split on line boundaries if needed.
@@ -280,22 +259,14 @@ function splitMessage(text: string, max = 4000): string[] {
 
 async function sendSummary(day: string, label: string) {
   const [s, prev] = await Promise.all([getSummary(day), getSummary(shiftDate(day, -1))]);
-  for (const chunk of splitMessage(buildText(s, prev, label))) {
-    await tg("sendMessage", { chat_id: CHAT_ID, text: chunk, parse_mode: "HTML", disable_web_page_preview: true });
-  }
+  await send(buildText(s, prev, label));
   return { day, total: s.total, accepted: s.accepted, earnings: s.earnings };
 }
 
-// ---------- auth ----------
-async function cronKey(): Promise<string> {
-  const { data } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").single();
-  return data?.value ?? "";
-}
-
 // ---------- handler ----------
-Deno.serve(async (req) => {
+Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
-  const key = await cronKey();
+  const key = await getState("cron_key");
   const url = new URL(req.url);
   const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
@@ -307,9 +278,9 @@ Deno.serve(async (req) => {
     const text: string = String(msg?.text ?? "").trim();
     const chatId = String(msg?.chat?.id ?? "");
     if (!msg || chatId !== String(CHAT_ID)) return json({ ok: true }); // ignore strangers, always 200 so Telegram stops retrying
-    const { date: today } = localParts(new Date());
-    const [cmd, ...args] = text.replace(/@\w+$/, "").split(/\s+/); // strip "@botname" suffix
-    const c = (cmd || "").toLowerCase();
+    const { date: today } = localDate(new Date(), DAY_TZ);
+    const [cmd, ...args] = text.split(/\s+/);
+    const c = (cmd || "").toLowerCase().replace(/@\w+$/, "");   // "/top@botname 30" -> "/top"
     try {
       if (c === "/today") await sendSummary(today, "סיכום היום עד עכשיו");
       else if (c === "/summary" || c === "/yesterday") await sendSummary(shiftDate(today, -1), "סיכום יומי");
@@ -324,18 +295,18 @@ Deno.serve(async (req) => {
       else if (c === "/quiet") await cmdQuiet(args[0]);
       else if (c === "/start" || c === "/help" || c === "/domain" || c === "/state" || c === "/day") await send(HELP);
     } catch (e) {
-      await tg("sendMessage", { chat_id: CHAT_ID, text: `⚠️ שגיאה: ${esc(String(e).slice(0, 200))}` }).catch(() => {});
+      await tg(`⚠️ שגיאה: ${esc(errText(e, 200))}`).catch((x) => console.error(errText(x)));
     }
     return json({ ok: true });
   }
 
   // --- cron / manual ---
-  if (!key || req.headers.get("x-cron-key") !== key) return new Response("forbidden", { status: 403 });
+  if (!await hasCronKey(req)) return new Response("forbidden", { status: 403 });
   const body = await req.json().catch(() => ({}));
 
   if (body.setup === "webhook") {
-    const r = await tg("setWebhook", { url: `${FN_URL}?tg=1`, secret_token: key, allowed_updates: ["message", "channel_post"], drop_pending_updates: true });
-    await tg("setMyCommands", { commands: [
+    const r = await bot("setWebhook", { url: `${FN_URL}?tg=1`, secret_token: key, allowed_updates: ["message", "channel_post"], drop_pending_updates: true });
+    await bot("setMyCommands", { commands: [
       { command: "summary", description: "סיכום של אתמול" },
       { command: "today", description: "סיכום היום עד עכשיו" },
       { command: "week", description: "7 ימים אחרונים מול 7 שלפניהם" },
@@ -352,15 +323,16 @@ Deno.serve(async (req) => {
     return json(r);
   }
 
-  const { date: today } = localParts(new Date());
-  const { hour } = localParts(new Date(), SEND_TZ);
+  const { date: today } = localDate(new Date(), DAY_TZ);
+  const { hour } = localDate(new Date(), SEND_TZ);
   if (body.cron === true && hour !== SUMMARY_HOUR) return json({ skipped: true, localHour: hour });
 
   // Before the morning summary, reconcile yesterday against Leap's own report so the numbers match 1:1.
   if (body.cron === true || body.sync === true) {
     try {
-      await fetch(SYNC_URL, { method: "POST", headers: { "content-type": "application/json", "x-cron-key": key },
-        body: JSON.stringify({ days: [shiftDate(today, -1), today], alert: true }), signal: AbortSignal.timeout(90_000) });
+      const r = await fetch(SYNC_URL, { method: "POST", headers: { "content-type": "application/json", "x-cron-key": key },
+        body: JSON.stringify({ from: shiftDate(today, -1), till: today }), signal: AbortSignal.timeout(90_000) });
+      if (!r.ok) console.error("pre-summary sync:", r.status, (await r.text()).slice(0, 200));
     } catch (e) { console.error("pre-summary sync failed:", String(e)); }
   }
 
@@ -371,6 +343,6 @@ Deno.serve(async (req) => {
   try {
     return json(await sendSummary(day, label));
   } catch (e) {
-    return json({ error: String(e) }, 500);
+    return json({ error: errText(e) }, 500);
   }
 });

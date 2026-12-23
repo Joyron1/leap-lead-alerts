@@ -37,7 +37,6 @@ export function pacificMidnight(day: string) {
 }
 
 const ilDateTime = new Intl.DateTimeFormat("he-IL", { timeZone: VIEW_TZ, day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-const ilHour = new Intl.DateTimeFormat("he-IL", { timeZone: VIEW_TZ, hour: "2-digit", minute: "2-digit", hour12: false });
 export const israelDateTime = (ms: number) => ilDateTime.format(new Date(ms));
 
 // Leap's own clock (America/Los_Angeles) — the time Leap's reports and day boundaries use.
@@ -48,12 +47,9 @@ const ptWeekday = new Intl.DateTimeFormat("he-IL", { timeZone: LEAP_TZ, weekday:
 const ilClock = new Intl.DateTimeFormat("he-IL", { timeZone: VIEW_TZ, hour: "2-digit", minute: "2-digit", hour12: false });
 export const leapDateTime = (ms: number) => ptDateTime.format(new Date(ms));
 export const leapTime = (ms: number) => ptTime.format(new Date(ms));
-const ptHour = new Intl.DateTimeFormat("he-IL", { timeZone: LEAP_TZ, hour: "2-digit", minute: "2-digit", hour12: false });
-export const leapHour = (ms: number) => ptHour.format(new Date(ms));
 export const leapClock = (ms: number) => ptClock.format(new Date(ms));
 export const leapWeekday = (ms: number) => ptWeekday.format(new Date(ms));
 export const israelClock = (ms: number) => ilClock.format(new Date(ms));
-export const israelHour = (ms: number) => ilHour.format(new Date(ms));
 
 export function shortDay(day: string) {
   const [, m, d] = day.split("-");

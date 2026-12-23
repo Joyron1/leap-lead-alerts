@@ -12,6 +12,12 @@
 - clearer failure text (auth problem vs transient).
 Future deploys: `scripts/deploy.sh leap-sync` from WSL (see below). Note: running `scripts/deploy.sh` with no argument deploys **all** functions.
 
+## 2026-12-24: audit
+Every lead of the last 90 days was compared with Leap's API: 3,627 of 3,627 present, no difference in status, payout, site or
+day. What changed is in CLAUDE.md and `supabase/migrations/20261224000100_audit.sql`: Leap confirms a lead before it is announced,
+failed Telegram messages are resent, forged leads are marked `unverified`, the report scraper is gone, unused grants are revoked,
+the dashboard refreshes only recent leads. Notes below about scraping, `{"debug":true}` and `{"stats":true}` are history.
+
 ## Repo / environment
 - Source of truth: https://github.com/Joyron1/leap-lead-alerts. Working copy: `~/projects/leap-lead-alerts` in WSL (Ubuntu).
 - Supabase CLI 2.117 lives in WSL at `~/.local/bin/supabase` (no sudo needed), already logged in and linked to the project. The Windows npm install is not logged in; use WSL.
@@ -142,12 +148,12 @@ declare const Deno: any;
 declare module "jsr:@supabase/functions-js/edge-runtime.d.ts" {}
 declare module "npm:@supabase/supabase-js@2" { export function createClient(a: string, b: string): any; }
 declare module "npm:@anthropic-ai/sdk" {
-  class Anthropic { constructor(o?: any); beta: any; messages: any; }
+  class Anthropic { constructor(o?: any); beta: any; messages: any; static AuthenticationError: any; static RateLimitError: any; static APIError: new (...a: any[]) => { status: number; message: string }; }
   namespace Anthropic { type MessageParam = any; type ContentBlockParam = any; }
   export default Anthropic;
 }
 STUB
-tsc --noEmit --strict --target es2022 --lib es2022,dom,dom.iterable /tmp/stub.d.ts supabase/functions/leap-sync/index.ts
+tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler --lib es2022,dom,dom.iterable --allowImportingTsExtensions /tmp/stub.d.ts supabase/functions/leap-sync/index.ts
 ```
 
 ## Ideas discussed but not built

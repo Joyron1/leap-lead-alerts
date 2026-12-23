@@ -31,7 +31,10 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const w of windows) {
-      if ("focus" in w) return w.focus();
+      if (!("focus" in w)) continue;
+      // A plain lead alert only brings the dashboard forward; a stock alert has to open the portfolio side.
+      if (url !== "/") { try { await w.navigate(url); } catch { continue; } }
+      return w.focus();
     }
     return self.clients.openWindow(url);
   })());

@@ -1,5 +1,5 @@
 // Pure data logic: no network, so `npm run selftest` can exercise it. Fetching lives in api.ts.
-import { addDays, eachDay, pacificDay, pacificMidnight, israelHour, leapHour, type Range } from "./time";
+import { addDays, eachDay, pacificDay, pacificMidnight, israelClock, leapTime, type Range } from "./time";
 
 // ---------- shapes ----------
 export type RawLead = {
@@ -10,7 +10,7 @@ export type RawLead = {
 };
 export type Lead = {
   id: string; host: string; site: string; page: string; state: string; status: string; payout: number;
-  payModel: string; source: "browser" | "sync"; ts: number; day: string; loan: string;
+  payModel: string; source: "browser" | "sync"; ts: number; receivedAt: number; day: string; loan: string;
   // announcedAt: when Telegram/push/the dashboard announced it. cpaAt: first seen as CPA. paidAt: a CPA lead got paid.
   announcedAt: number | null; cpaAt: number | null; paidAt: number | null;
 };
@@ -36,9 +36,25 @@ export function normalizeLead(r: RawLead): Lead {
   return {
     id: r.lead_id, host, site: shortSite(host), page: r.page ?? "", state: (r.state ?? "").toUpperCase(),
     status: (r.status ?? "").toLowerCase(), payout: Number(r.payout) || 0, payModel: r.pay_model ?? "",
-    source: r.source === "leap-sync" ? "sync" : "browser", ts, day: pacificDay(ts), loan: loanLabel(r.loan_range, r.loan_amount),
+    source: r.source === "leap-sync" ? "sync" : "browser", ts, receivedAt: Date.parse(r.received_at), day: pacificDay(ts), loan: loanLabel(r.loan_range, r.loan_amount),
     announcedAt: msOrNull(r.announced_at), cpaAt: msOrNull(r.cpa_at), paidAt: msOrNull(r.paid_at),
   };
+}
+
+// The statuses that are leads. Anything else ("unverified": a browser reported it but Leap has never heard of
+// it, see leap-sync) is not counted anywhere.
+export const LEAD_STATUSES = ["accepted", "rejected", "cpa", "pending"];
+export const isLead = (l: { status: string }) => LEAD_STATUSES.includes(l.status);
+
+// Brings the loaded leads up to date with `fresh`: every lead received since `since`, as the server has them
+// now. A lead of that window which is no longer there is dropped. `live` holds rows that streamed in while the
+// request was running; they are newer than the reply, so they win.
+export function mergeLeads(old: Lead[], fresh: Lead[], since: number, live: Lead[] = []): Lead[] {
+  const m = new Map<string, Lead>();
+  for (const l of old) if (l.receivedAt < since) m.set(l.id, l);
+  for (const l of fresh) m.set(l.id, l);
+  for (const l of live) m.set(l.id, l);
+  return [...m.values()].filter(isLead).sort((a, b) => b.ts - a.ts);
 }
 
 // Leap counts a CPA lead as accepted (its Accepted column), so we do too: totals match the panel.
@@ -127,7 +143,7 @@ export function hourlyPoints(leads: Lead[], day: string, clock: "israel" | "leap
   const start = pacificMidnight(day);
   const pts: Point[] = Array.from({ length: 24 }, (_, h) => {
     const t = start + h * 3600e3;
-    return { key: String(t), label: clock === "leap" ? leapHour(t) : israelHour(t), value: 0, leads: 0 };
+    return { key: String(t), label: clock === "leap" ? leapTime(t) : israelClock(t), value: 0, leads: 0 };
   });
   for (const l of leads) {
     if (l.day !== day) continue;

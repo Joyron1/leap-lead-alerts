@@ -652,6 +652,13 @@ async function firstTime(symbol: string, day: string, kind: string): Promise<boo
   throw new Error(`ibkr_alerts: ${error.message}`);
 }
 
+// Sends the alert; when it cannot be sent, forgets it was ever claimed so the next run tries again.
+async function pushOnce(symbol: string, day: string, kind: string, title: string, body: string, tag: string) {
+  try { await push(title, body, tag); } catch (e) {
+    await supabase.from("ibkr_alerts").delete().match({ symbol, day, kind });
+    throw e;
+  }
+}
 async function push(title: string, body: string, tag: string) {
   const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
   const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/push-send`, {
@@ -675,7 +682,7 @@ async function moveAlerts() {
     for (const lower of MOVE_LEVELS.filter((l) => l < level)) await firstTime(p.symbol, day, `move${lower}`);   // no 5% alert after a 10% one
     const units = Number(p.quantity) * Number(p.multiplier);
     const dayPnl = (Number(p.last_price) - Number(p.prev_close)) * units;
-    await push(
+    await pushOnce(p.symbol, day, `move${level}`,
       `${change > 0 ? "📈" : "📉"} ${p.symbol} ${change > 0 ? "עלתה" : "ירדה"} ${Math.abs(change).toFixed(1)}% היום`,
       `מחיר ${usd(Number(p.last_price))} (סגירה קודמת ${usd(Number(p.prev_close))}). האחזקה שלכם ${dayPnl >= 0 ? "עלתה" : "ירדה"} היום ב-${usd(Math.abs(dayPnl))}.`,
       `move-${p.symbol}-${day}`,
@@ -704,7 +711,7 @@ async function earningsAlerts() {
     if (!e || !(await firstTime(p.symbol, next, "earnings"))) continue;
     const when = e.hour === "bmo" ? "לפני פתיחת המסחר" : e.hour === "amc" ? "אחרי סגירת המסחר" : "";
     const dayName = new Intl.DateTimeFormat("he-IL", { weekday: "long", timeZone: "UTC" }).format(d);
-    await push(
+    await pushOnce(p.symbol, next, "earnings",
       `🗓️ ${p.symbol}: דוח רבעוני ב${dayName}`,
       [`החברה מפרסמת דוח ב-${next.slice(8, 10)}/${next.slice(5, 7)}${when ? `, ${when}` : ""}.`,
         typeof e.epsEstimate === "number" ? `ציפיית האנליסטים לרווח למניה: ${usd(e.epsEstimate)}.` : ""].filter(Boolean).join(" "),
@@ -786,9 +793,14 @@ Deno.serve(async (req: Request) => {
         const s = await fetchFlex();
         if (body.dry) return json({ ok: true, dry: true, ...s });
         await saveFlex(s);
-        if (s.report_date && s.nav !== null) await saveHistory([{ day: s.report_date, nav: s.nav, cash: s.cash }]).catch(() => 0);
-        await saveCashTx(s.cash_tx).catch(() => 0);
+        // The holdings are in. Finish the rest whatever happens, then report what failed: the return
+        // chart is wrong when a deposit or a day's value is missing.
+        const failed: string[] = [];
+        const note = (e: unknown) => { failed.push(String((e as Error)?.message ?? e)); };
+        if (s.report_date && s.nav !== null) await saveHistory([{ day: s.report_date, nav: s.nav, cash: s.cash }]).catch(note);
+        await saveCashTx(s.cash_tx).catch(note);
         const q = await refreshQuotes();
+        if (failed.length) throw new Error(failed.join("; "));
         return json({ ok: true, positions: s.positions.length, cash: s.cash, nav: s.nav, report_date: s.report_date, quotes: q });
       } catch (e) {
         const message = String((e as Error)?.message ?? e).slice(0, 300);

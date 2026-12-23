@@ -14,14 +14,12 @@
 //
 // Secrets: VAPID_PRIVATE_JWK (P-256 private key as JWK), VAPID_SUBJECT (contact URL).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { fireMarks, formatLoan, hasCronKey, shortSite, supabase } from "../_shared/common.ts";
 import { sendPush, type PushResult } from "../_shared/webpush.ts";
 
-const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const VAPID_JWK = Deno.env.get("VAPID_PRIVATE_JWK") ?? "";
 const VAPID_SUBJECT = Deno.env.get("VAPID_SUBJECT") ?? "https://leap-lead-alerts.vercel.app";
 const ORIGINS = ["https://leap-lead-alerts.vercel.app", "http://localhost:5180"];
-const NETWORK = "snaploans.cash";
 
 const cors = (origin: string | null) => ({
   "Access-Control-Allow-Origin": origin && ORIGINS.includes(origin) ? origin : ORIGINS[0],
@@ -33,8 +31,6 @@ const cors = (origin: string | null) => ({
 type Sub = { id: number; endpoint: string; p256dh: string; auth: string; user_email: string };
 type LeadRow = { lead_id: string; domain: string | null; state: string | null; status: string | null; payout: number | string | null; loan_range: string | null };
 
-// Same scale as the Telegram alerts: one mark per full $10, max ten.
-const fireMarks = (p: number) => "🔥".repeat(Math.max(0, Math.min(10, Math.floor(p / 10))));
 const money = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // The same three looks as Telegram: paid, $0 accepted, CPA. kind "paid" = a CPA lead that got paid later.
@@ -47,9 +43,9 @@ function leadTitle(l: LeadRow, kind: string) {
   return "❌ ליד נדחה";
 }
 function leadMessage(l: LeadRow, kind = "lead") {
-  const site = (l.domain ?? "").toLowerCase().replace(`.${NETWORK}`, "") || "?";
-  const m = l.loan_range?.match(/^(\d+(?:\.\d+)?);(\d+(?:\.\d+)?)$/);
-  const loan = m ? `סכום מבוקש $${Number(m[1]).toLocaleString("en-US")}–$${Number(m[2]).toLocaleString("en-US")}` : "";
+  const site = shortSite((l.domain ?? "").toLowerCase()) || "?";
+  const range = formatLoan(l.loan_range);
+  const loan = range && `סכום מבוקש ${range}`;
   return {
     title: leadTitle(l, kind),
     body: [site, (l.state ?? "").toUpperCase(), loan].filter(Boolean).join(" · "),
@@ -99,8 +95,7 @@ Deno.serve(async (req: Request) => {
   if (!VAPID_JWK) return json({ error: "VAPID_PRIVATE_JWK not set" }, 500);
 
   const body = await req.json().catch(() => ({})) as { lead_id?: string; kind?: string; test?: boolean; stock?: { title?: string; body?: string; tag?: string } };
-  const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
-  const isSystem = !!keyRow?.value && req.headers.get("x-cron-key") === keyRow.value;
+  const isSystem = await hasCronKey(req);
 
   // A signed-in dashboard user may only send a test to their own devices.
   let email: string | undefined;

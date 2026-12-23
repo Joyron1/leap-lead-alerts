@@ -52,8 +52,9 @@ export async function disablePush(): Promise<PushState> {
   const reg = await navigator.serviceWorker.getRegistration("/");
   const sub = reg ? await reg.pushManager.getSubscription() : null;
   if (sub) {
-    await supabase.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
+    // Unsubscribe first: even if the row stays behind, the push service reports the device gone and push-send drops it.
     await sub.unsubscribe();
+    await supabase.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
   }
   return "off";
 }

@@ -1,5 +1,5 @@
 // `npm run selftest` — checks the pure data logic (no network, no credentials).
-import { buildDaily, cashBox, cpaStats, groupBy, hourlyPoints, leadsCoverageFrom, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
+import { buildDaily, cashBox, cpaStats, groupBy, hourlyPoints, leadsCoverageFrom, mergeLeads, normalizeLead, periodTotals, siteRows, type Lead, type StatRow } from "./src/lib/data";
 import { fireMarks, money, moneyScale, moneyShort, niceTicks, setDisplayCurrency } from "./src/lib/format";
 import { aggregate, concentration, dayRecords, heatmap, monthForecast, normalizePage, payoutHistogram, weekdayHour, weeklyBy, weeks, weekStart } from "./src/lib/analytics";
 import { applyTrades, attachFlows, portfolio, realReturn, type Position, type Trade } from "./src/lib/portfolio";
@@ -229,6 +229,20 @@ const rr = realReturn(withFlows);
 eq("real return: +10%, then +100 more on 1100 after a 1000 deposit = +20%", Math.round(rr.points[2].ret * 1e6) / 1e6, 0.2);
 eq("real return: S&P over the same days", Math.round(rr.points[2].spx! * 1e6) / 1e6, 0.02);
 eq("real return: money in and actual gain", [rr.deposits, rr.gain], [1000, 200]);
+
+// ---------- refreshing the leads on screen ----------
+const got = (id: string, received: string, payout = 1, status = "accepted") =>
+  normalizeLead({ lead_id: id, domain: "x.snaploans.cash", page: "", state: "TX", status, payout, pay_model: "", source: "xhr",
+    client_ts: received, received_at: received, loan_range: null, loan_amount: null });
+const onScreen = [got("new", "2026-12-20T10:00:00Z", 0), got("gone", "2026-12-20T09:00:00Z"), got("old", "2026-11-01T10:00:00Z", 7)];
+const since = Date.parse("2026-12-15T00:00:00Z");
+const ids = (ls: Lead[]) => ls.map((l) => `${l.id}:${l.payout}`);
+eq("refresh: old rows stay, recent ones follow the server, dropped ones go",
+  ids(mergeLeads(onScreen, [got("new", "2026-12-20T10:00:00Z", 5), got("newer", "2026-12-21T10:00:00Z")], since)), ["newer:1", "new:5", "old:7"]);
+eq("refresh: a row that streamed in meanwhile wins over the older reply",
+  ids(mergeLeads(onScreen, [got("new", "2026-12-20T10:00:00Z", 0)], since, [got("new", "2026-12-20T10:00:00Z", 9)])), ["new:9", "old:7"]);
+eq("stream: one row is added to what is there", ids(mergeLeads(onScreen, [], Infinity, [got("x", "2026-12-22T10:00:00Z", 3)])), ["x:3", "new:0", "gone:1", "old:7"]);
+eq("leads Leap does not know are not counted", ids(mergeLeads([], [got("fake", "2026-12-20T10:00:00Z", 0, "unverified"), got("ok", "2026-12-20T10:00:00Z")], 0)), ["ok:1"]);
 
 console.log(failed ? `\n${failed} FAILED` : "\nall passed");
 if (failed) throw new Error(`${failed} self-test check(s) failed`);

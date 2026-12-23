@@ -1,10 +1,11 @@
 import { supabase } from "./supabase";
-import { normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./data";
+import { LEAD_STATUSES, normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./data";
 import { applyTrades, attachFlows, type Account, type CashTx, type DailyValue, type Position, type Trade } from "./portfolio";
 export type { DailyValue } from "./portfolio";
 
 // PostgREST caps a response at 1000 rows, so page through. What comes back is decided by the
 // RLS policies (signed-in, allow-listed, confirmed user) — nothing here widens access.
+// `order` must be unique per row: with ties, a row can move between pages and be read twice or not at all.
 async function fetchAll<T>(table: string, cols: string, order: string): Promise<T[]> {
   const out: T[] = [];
   const size = 1000;
@@ -18,10 +19,18 @@ async function fetchAll<T>(table: string, cols: string, order: string): Promise<
   return out;
 }
 
+const LEAD_COLS = "lead_id,domain,page,state,status,payout,pay_model,source,client_ts,received_at,loan_range,loan_amount,announced_at,cpa_at,paid_at";
 export async function fetchLeads(): Promise<Lead[]> {
-  const raw = await fetchAll<RawLead>("leap_leads",
-    "lead_id,domain,page,state,status,payout,pay_model,source,client_ts,received_at,loan_range,loan_amount,announced_at,cpa_at,paid_at", "id");
-  return raw.map(normalizeLead).sort((a, b) => b.ts - a.ts);
+  const raw = await fetchAll<RawLead>("leap_leads", LEAD_COLS, "id");
+  return raw.map(normalizeLead);
+}
+// Only the leads received since a moment: what the 2-minute refresh reads, instead of the whole table.
+export async function fetchLeadsSince(ms: number): Promise<Lead[]> {
+  const { data, error } = await supabase.from("leap_leads").select(LEAD_COLS).in("status", LEAD_STATUSES)
+    .gte("received_at", new Date(ms).toISOString()).order("id", { ascending: false }).limit(1000);
+  if (error) throw new Error(`leap_leads: ${error.message}`);
+  if ((data ?? []).length === 1000) return fetchLeads();   // more than one page (a backfill just ran): read it all
+  return ((data ?? []) as unknown as RawLead[]).map(normalizeLead);
 }
 
 // ---------- withdrawals (the one table the dashboard writes; RLS allows only dashboard users) ----------
@@ -64,12 +73,12 @@ export async function fetchPortfolio(): Promise<{ positions: Position[]; account
   ]);
   if (pos.error) throw new Error(`ibkr_positions: ${pos.error.message}`);
   if (acc.error) throw new Error(`ibkr_account: ${acc.error.message}`);
-  const trades: Trade[] = trd.error ? [] : ((trd.data ?? []) as Record<string, unknown>[]).map((r) => ({
+  if (trd.error) throw new Error(`ibkr_trades: ${trd.error.message}`);   // without them the holdings would silently be yesterday's
+  const trades: Trade[] = ((trd.data ?? []) as Record<string, unknown>[]).map((r) => ({
     execId: String(r.exec_id), conid: String(r.conid), symbol: String(r.symbol), description: String(r.description ?? ""),
     assetClass: String(r.asset_class ?? ""), currency: String(r.currency ?? "USD"), multiplier: n(r.multiplier) ?? 1,
     quantity: n(r.quantity) ?? 0, price: n(r.price) ?? 0, netCash: n(r.net_cash), tradeDate: String(r.trade_date), tradeTime: (r.trade_time as string) ?? null,
   }));
-  const raw = await (async () => {
   const positions = ((pos.data ?? []) as Record<string, unknown>[]).map((r) => ({
     conid: String(r.conid), symbol: String(r.symbol), description: String(r.description ?? ""), assetClass: String(r.asset_class ?? ""),
     currency: String(r.currency ?? "USD"), quantity: n(r.quantity) ?? 0, multiplier: n(r.multiplier) ?? 1,
@@ -77,15 +86,11 @@ export async function fetchPortfolio(): Promise<{ positions: Position[]; account
     lastPrice: n(r.last_price), prevClose: n(r.prev_close), quoteAt: ts(r.quote_at),
   }));
   const a = acc.data as Record<string, unknown> | null;
-  return {
-    positions,
-    account: a && {
-      base: String(a.base_currency ?? "USD"), cash: n(a.cash), navReported: n(a.nav_reported), reportDate: (a.report_date as string) ?? null,
-      syncedAt: ts(a.synced_at), syncError: (a.sync_error as string) ?? null, quoteError: (a.quote_error as string) ?? null, summaryError: (a.summary_error as string) ?? null,
-    },
+  const account = a && {
+    base: String(a.base_currency ?? "USD"), cash: n(a.cash), navReported: n(a.nav_reported), reportDate: (a.report_date as string) ?? null,
+    syncedAt: ts(a.synced_at), syncError: (a.sync_error as string) ?? null, quoteError: (a.quote_error as string) ?? null, summaryError: (a.summary_error as string) ?? null,
   };
-  })();
-  const merged = applyTrades(raw.positions, raw.account, trades);
+  const merged = applyTrades(positions, account, trades);
   return { positions: merged.positions, account: merged.account, todayTrades: merged.applied };
 }
 
@@ -99,8 +104,8 @@ export async function fetchDaily(): Promise<DailyValue[]> {
 }
 
 export async function fetchCashTx(): Promise<CashTx[]> {
-  const rows = await fetchAll<Record<string, unknown>>("ibkr_cash_tx", "tx_id,day,type,currency,amount,amount_base,symbol,description", "day");
-  return rows.map((r) => ({
+  const rows = await fetchAll<Record<string, unknown>>("ibkr_cash_tx", "tx_id,day,type,currency,amount,amount_base,symbol,description", "tx_id");
+  return rows.sort((a, b) => String(a.day).localeCompare(String(b.day))).map((r) => ({
     id: String(r.tx_id), day: String(r.day), type: String(r.type), currency: String(r.currency),
     amount: n(r.amount) ?? 0, amountBase: n(r.amount_base) ?? 0, symbol: (r.symbol as string | null) ?? null, description: (r.description as string | null) ?? null,
   }));

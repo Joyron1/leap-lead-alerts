@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { configError, supabase } from "./lib/supabase";
-import { buildDaily, leadsCoverageFrom, normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./lib/data";
-import { fetchLeads, fetchMarket, fetchPortfolio, fetchStats, fetchWithdrawals, type Market } from "./lib/api";
+import { buildDaily, leadsCoverageFrom, mergeLeads, normalizeLead, type Lead, type RawLead, type StatRow, type Withdrawal } from "./lib/data";
+import { fetchLeads, fetchLeadsSince, fetchMarket, fetchPortfolio, fetchStats, fetchWithdrawals, type Market } from "./lib/api";
 import { portfolio, type Account, type Position, type Trade } from "./lib/portfolio";
 import { chime, loadKaching, notificationsSupported, subscribeLive, systemNotify, unlockAudio, type LiveStatus } from "./lib/live";
 import { disablePush, enablePush, pushState, pushSupported, refreshPush, sendTestPush, type PushState } from "./lib/push";
@@ -32,6 +32,8 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 const PORTFOLIO_MS = 60_000;     // prices change every 2 minutes at most; only polled while the page is open
 const REFRESH_MS = 120_000;      // safety net under the realtime stream
+const RECENT_MS = 5 * 864e5;     // what that refresh re-reads: leap-sync only ever changes the last 3 Leap days
+const FULL_MS = 6 * 3600e3;      // and once in a while everything, statistics included
 const CATCH_UP_MS = 15 * 60e3;   // a poll that finds a lead finalized this recently still announces it
 const TOAST_MS = 15_000;
 const BASE_TITLE = "Snap Loans · דשבורד";
@@ -174,10 +176,22 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
-  const load = useCallback(async () => {
+  const leadsRef = useRef<Lead[] | null>(null);          // what is on screen, for merging outside a render
+  const fullAt = useRef(0);
+  const streamed = useRef<Map<string, { l: Lead; at: number }>>(new Map());   // recent realtime rows
+  const showLeads = useCallback((l: Lead[]) => { leadsRef.current = l; setLeads(l); }, []);
+
+  const load = useCallback(async (all = true) => {
     setLoading(true);
+    const started = Date.now();
+    const full = all || leadsRef.current === null || started - fullAt.current > FULL_MS;
     try {
-      const [l, s, w] = await Promise.all([fetchLeads(), fetchStats(), fetchWithdrawals()]);
+      const since = full ? 0 : started - RECENT_MS;
+      const [fresh, s, w] = await Promise.all([full ? fetchLeads() : fetchLeadsSince(since), full ? fetchStats() : null, fetchWithdrawals()]);
+      const during = [...streamed.current.values()].filter((x) => x.at >= started).map((x) => x.l);
+      for (const [id, x] of streamed.current) if (x.at < started - 10 * 60e3) streamed.current.delete(id);   // another load may still need the newer ones
+      const l = mergeLeads(leadsRef.current ?? [], fresh, since, during);
+      if (full) fullAt.current = started;
       if (knownFinal.current === null) {
         knownFinal.current = new Set(l.filter(isAnnounced).map((x) => x.id));
         knownPaid.current = new Set(l.filter(isPaidCpa).map((x) => x.id));
@@ -194,17 +208,17 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
           }
         }
       }
-      setLeads(l); setStats(s); setWithdrawals(w); setLoadedAt(Date.now()); setError(null);
+      showLeads(l); if (s) setStats(s); setWithdrawals(w); setLoadedAt(Date.now()); setError(null);
     } catch (e) {
       setError(String((e as Error)?.message ?? e));
     } finally {
       setLoading(false);
     }
-  }, [announce]);
+  }, [announce, showLeads]);
 
   useEffect(() => {
     load();
-    const t = setInterval(load, REFRESH_MS);
+    const t = setInterval(() => load(false), REFRESH_MS);
     const clock = setInterval(() => setTick((x) => x + 1), 30_000);
     return () => { clearInterval(t); clearInterval(clock); };
   }, [load]);
@@ -234,22 +248,20 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
   const onLead = useCallback((raw: RawLead) => {
     if (!raw?.lead_id) return;
     const l = normalizeLead(raw);
-    setLeads((prev) => {
-      if (!prev) return prev;
-      const i = prev.findIndex((x) => x.id === l.id);
-      const next = i >= 0 ? prev.map((x) => (x.id === l.id ? l : x)) : [l, ...prev];
-      return next.sort((a, b) => b.ts - a.ts);
-    });
+    streamed.current.set(l.id, { l, at: Date.now() });
+    if (leadsRef.current) showLeads(mergeLeads(leadsRef.current, [], Infinity, [l]));
     const known = knownFinal.current;
     if (known && isAnnounced(l) && !known.has(l.id)) { known.add(l.id); announce(l); }
     if (known && isPaidCpa(l) && !knownPaid.current.has(l.id)) { knownPaid.current.add(l.id); announce(l, false, "paid"); }
-  }, [announce]);
+  }, [announce, showLeads]);
 
   const loaded = leads !== null;
   useEffect(() => {
     if (!loaded) return;   // subscribe only once the baseline exists, so old rows never look "new"
-    return subscribeLive({ onLead, onWithdrawals: () => { void reloadWithdrawals(); }, onStatus: setLive });
-  }, [loaded, onLead, reloadWithdrawals]);
+    return subscribeLive({ onLead, onWithdrawals: () => { reloadWithdrawals().catch(() => {}); },
+      // Every (re)connection starts with a read: whatever changed while the stream was down is not replayed.
+      onStatus: (s) => { setLive(s); if (s === "live") void load(false); } });
+  }, [loaded, onLead, reloadWithdrawals, load]);
 
   useEffect(() => store.set("tab", tab), [tab]);
   useEffect(() => store.set("range", rangeKey), [rangeKey]);
@@ -260,7 +272,7 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
 
   if (!leads || !stats || !withdrawals) {
     return error
-      ? <Screen title="שגיאה בטעינת הנתונים" body={error} action={<button onClick={load}>נסה שוב</button>} />
+      ? <Screen title="שגיאה בטעינת הנתונים" body={error} action={<button onClick={() => load()}>נסה שוב</button>} />
       : <Screen title="טוען נתונים…" />;
   }
 
@@ -293,6 +305,11 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
     } finally {
       setPushBusy(false);
     }
+  };
+  // Signing out also stops this device's notifications: they carry lead and portfolio figures.
+  const signOut = async () => {
+    try { await disablePush(); } catch { /* sign out regardless */ }
+    await supabase.auth.signOut();
   };
   const testAlert = async () => {
     announce({ ...leads[0], id: "test", status: "accepted", payout: 27.8, site: "jackson", state: "MS", loan: "$100–$500" }, true);
@@ -355,9 +372,9 @@ function Dashboard({ email, role }: { email: string; role: Role }) {
         <button className="icon-btn" onClick={() => setSound((s) => !s)} title={sound ? "השתקת צליל" : "הפעלת צליל"} aria-pressed={sound}>{sound ? "🔊" : "🔇"}</button>
         <button className="link small" onClick={testAlert}>בדיקת התראה</button>
         <span className="muted small">{loading ? "מרענן…" : `עודכן ${relativeHe(loadedAt)}`}</span>
-        <button className="icon-btn" onClick={load} disabled={loading} title="רענון">⟳</button>
+        <button className="icon-btn" onClick={() => load()} disabled={loading} title="רענון">⟳</button>
         <span className="muted small email" dir="ltr">{email}{role === "viewer" ? " · צפייה" : ""}</span>
-        <button className="link small" onClick={() => supabase.auth.signOut()}>יציאה</button>
+        <button className="link small" onClick={signOut}>יציאה</button>
         </div>
       </header>
 

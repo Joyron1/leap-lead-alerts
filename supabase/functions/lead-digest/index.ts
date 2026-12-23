@@ -6,31 +6,16 @@
 //
 // Auth: x-cron-key header (value stored in app_secrets.cron_key).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { errText, esc, hasCronKey, shortSite, supabase, tg } from "../_shared/common.ts";
 
-const BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
-const CHAT_ID = Deno.env.get("TELEGRAM_CHAT_ID") ?? "";
 const READ_TZ = "Asia/Jerusalem"; // the digest is read by a human in Israel, not by Leap's report day
 const TOP_DOMAINS = 5;
 const TOP_STATES = 4;
 
-const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-
-const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const money = (n: number) => `$${n.toFixed(2)}`;
-const short = (d: string) => String(d).replace(/\.snaploans\.cash$/, "");
 const hhmm = (iso: string) =>
   new Intl.DateTimeFormat("he-IL", { timeZone: READ_TZ, hour: "2-digit", minute: "2-digit", hour12: false })
     .format(new Date(iso));
-
-async function tg(text: string) {
-  if (!BOT_TOKEN || !CHAT_ID) throw new Error("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set");
-  const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: CHAT_ID, text, parse_mode: "HTML", disable_web_page_preview: true }),
-  });
-  if (!r.ok) throw new Error(`telegram ${r.status}: ${(await r.text()).slice(0, 200)}`);
-}
 
 type Row = {
   lead_id: string; domain: string | null; state: string | null; status: string | null;
@@ -56,7 +41,8 @@ function buildText(rows: Row[]) {
   const total = rows.length;
   const accepted = rows.filter((r) => r.status === "accepted").length;
   const rejected = rows.filter((r) => r.status === "rejected").length;
-  const other = total - accepted - rejected;
+  const cpa = rows.filter((r) => r.status === "cpa").length;
+  const other = total - accepted - rejected - cpa;
   const usd = rows.reduce((a, r) => a + Number(r.payout ?? 0), 0);
   const times = rows.map((r) => r.client_ts ?? r.received_at).sort();
 
@@ -66,9 +52,9 @@ function buildText(rows: Row[]) {
     const from = hhmm(times[0]), to = hhmm(times[times.length - 1]);
     lines.push(`🕐 ${from === to ? from : `${from} – ${to}`} (שעון ישראל)`);
   }
-  lines.push(`💵 ${money(usd)} · ✅ ${accepted}${rejected ? ` · ❌ ${rejected}` : ""}${other ? ` · ⚠️ ${other}` : ""}`);
+  lines.push(`💵 ${money(usd)} · ✅ ${accepted}${cpa ? ` · 🟠 ${cpa} CPA` : ""}${rejected ? ` · ❌ ${rejected}` : ""}${other ? ` · ⚠️ ${other}` : ""}`);
 
-  const dom = group(rows, (r) => short(r.domain ?? ""), TOP_DOMAINS);
+  const dom = group(rows, (r) => shortSite(r.domain ?? ""), TOP_DOMAINS);
   if (dom.head.length) {
     lines.push("", "<b>🌐 דומיינים</b>");
     for (const b of dom.head) lines.push(`• ${esc(b.name)}: ${b.n} · ${money(b.usd)}`);
@@ -89,9 +75,7 @@ function buildText(rows: Row[]) {
 
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
-  const { data: keyRow } = await supabase.from("app_secrets").select("value").eq("key", "cron_key").maybeSingle();
-  const key = keyRow?.value ?? "";
-  if (!key || req.headers.get("x-cron-key") !== key) return new Response("forbidden", { status: 403 });
+  if (!await hasCronKey(req)) return new Response("forbidden", { status: 403 });
   const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
   const body = await req.json().catch(() => ({})) as { dry?: boolean; sample?: number };
 
@@ -106,7 +90,7 @@ Deno.serve(async (req: Request) => {
     let q = supabase
       .from("leap_leads")
       .select("lead_id, domain, state, status, payout, client_ts, received_at")
-      .neq("status", "pending");
+      .in("status", ["accepted", "rejected", "cpa"]);
     q = sample
       ? q.order("received_at", { ascending: false }).limit(sample)
       // Not claimed by an instant alert, and old enough that leap-sync has had its chance: a $0 lead
@@ -130,6 +114,6 @@ Deno.serve(async (req: Request) => {
 
     return json({ ok: true, sent: true, count: rows.length });
   } catch (e) {
-    return json({ ok: false, error: String((e as Error)?.message ?? e) }, 500);
+    return json({ ok: false, error: errText(e) }, 500);
   }
 });

@@ -14,3 +14,5 @@ verify_jwt = false
 verify_jwt = false
 [functions.ibkr-sync]
 verify_jwt = false
+[functions.fx-rate]
+verify_jwt = false
